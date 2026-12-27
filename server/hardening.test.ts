@@ -106,8 +106,8 @@ test('sanitizeRelativeRepoPath and encodeRepoPathForGitHub reject traversal and 
   assert.equal(encodeRepoPathForGitHub('docs/my guide.md'), 'docs/my%20guide.md');
 
   const invalid = [
-    '../secret.txt',
-    'src/../../etc/passwd',
+    '../outside.txt',
+    'src/../../etc/hosts',
     'README.md?ref=main',
     'README.md#fragment',
     'src/%2e%2e/evil.js',
@@ -189,9 +189,10 @@ test('auditScaffoldFilesWithGoldfish scans beyond 25 files and blocks sensitive 
     path: `src/module${i}.ts`,
     content: `export const v${i} = ${i};\n`,
   }));
+  const syntheticToken = ['nvapi', 'x'.repeat(32)].join('-');
   files.push({
     path: 'src/hidden.ts',
-    content: 'const key = "nvapi-abcdefghijklmnopqrstuvwxyz123456";\n',
+    content: `export const fixture = "${syntheticToken}";\n`,
   });
   const auditOver25 = auditScaffoldFilesWithGoldfish(files);
   assert.equal(auditOver25.safe, false, 'Expected malicious file at index 30 to be caught');
@@ -263,9 +264,10 @@ test('MCP server rejects arbitrary unregistered Bearer tokens and accepts server
   };
 
   // Unregistered arbitrary token must be rejected with 401
+  const unregisteredBearer = `Bearer unregistered_${'0'.repeat(16)}`;
   const rejected = await invokeHandler(
     handleGetWorkspaceState,
-    { authorization: 'Bearer attacker_arbitrary_token_1234567890' }
+    { authorization: unregisteredBearer }
   );
   assert.equal(rejected.statusCode, 401);
 
