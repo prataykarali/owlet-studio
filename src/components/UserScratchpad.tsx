@@ -114,6 +114,20 @@ export function UserScratchpad({ title, annotations, onChangeAnnotations }: User
     img.src = url;
   };
 
+  const stickyNotes = annotations.filter((ann) => ann.kind === 'sticky');
+
+  const handleOpenKeyboardSticky = () => {
+    const idx = stickyNotes.length;
+    const col = idx % 4;
+    const row = Math.floor(idx / 4) % 4;
+    setTool('sticky');
+    setPendingSticky({
+      x: Math.min(BOARD_WIDTH - 240, 80 + col * 260),
+      y: Math.min(BOARD_HEIGHT - 120, 80 + row * 120),
+    });
+    setStickyDraft('');
+  };
+
   return (
     <div className="space-y-3" data-testid="user-scratchpad-panel">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
@@ -122,34 +136,37 @@ export function UserScratchpad({ title, annotations, onChangeAnnotations }: User
           <button
             type="button"
             onClick={() => setTool('pen')}
+            aria-pressed={tool === 'pen'}
             aria-label="Scratchpad pen tool"
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               tool === 'pen' ? 'bg-[var(--accent-gold)] text-[#070B14]' : 'hover:bg-[var(--bg-surface)] text-[var(--text-ink)]'
             }`}
           >
-            <PenTool className="w-3.5 h-3.5" />
+            <PenTool className="w-3.5 h-3.5" aria-hidden="true" />
             Pen
           </button>
           <button
             type="button"
             onClick={() => setTool('highlighter')}
+            aria-pressed={tool === 'highlighter'}
             aria-label="Scratchpad highlighter tool"
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               tool === 'highlighter' ? 'bg-[var(--accent-gold)] text-[#070B14]' : 'hover:bg-[var(--bg-surface)] text-[var(--text-ink)]'
             }`}
           >
-            <Highlighter className="w-3.5 h-3.5" />
+            <Highlighter className="w-3.5 h-3.5" aria-hidden="true" />
             Highlight
           </button>
           <button
             type="button"
-            onClick={() => setTool('sticky')}
+            onClick={handleOpenKeyboardSticky}
+            aria-pressed={tool === 'sticky'}
             aria-label="Scratchpad sticky note tool"
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               tool === 'sticky' ? 'bg-[var(--accent-gold)] text-[#070B14]' : 'hover:bg-[var(--bg-surface)] text-[var(--text-ink)]'
             }`}
           >
-            <StickyNote className="w-3.5 h-3.5" />
+            <StickyNote className="w-3.5 h-3.5" aria-hidden="true" />
             Sticky Note
           </button>
           <span className="w-px h-5 bg-[var(--border-subtle)] mx-1" aria-hidden="true" />
@@ -158,9 +175,10 @@ export function UserScratchpad({ title, annotations, onChangeAnnotations }: User
               key={c.hex}
               type="button"
               onClick={() => setInkColor(c.hex)}
+              aria-pressed={inkColor === c.hex}
               aria-label={`Select ${c.label}`}
-              className={`w-5 h-5 rounded-full border-2 transition-transform ${
-                inkColor === c.hex ? 'scale-115 border-[var(--text-ink)]' : 'border-transparent'
+              className={`w-6 h-6 rounded-full border-2 transition-transform ${
+                inkColor === c.hex ? 'scale-110 border-[var(--text-ink)]' : 'border-transparent'
               }`}
               style={{ backgroundColor: c.hex }}
             />
@@ -175,7 +193,7 @@ export function UserScratchpad({ title, annotations, onChangeAnnotations }: User
             aria-label="Undo last scratchpad stroke"
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg space-pill-btn text-xs font-semibold disabled:opacity-40"
           >
-            <Undo2 className="w-3.5 h-3.5" />
+            <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
             Undo
           </button>
           <button
@@ -185,7 +203,7 @@ export function UserScratchpad({ title, annotations, onChangeAnnotations }: User
             aria-label="Clear my scratchpad"
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg space-pill-btn text-xs font-semibold disabled:opacity-40 text-[var(--accent-coral)]"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
             Clear
           </button>
           <button
@@ -194,7 +212,7 @@ export function UserScratchpad({ title, annotations, onChangeAnnotations }: User
             aria-label="Export scratchpad PNG"
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg space-pill-btn text-xs font-semibold"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
             PNG
           </button>
         </div>
@@ -208,6 +226,7 @@ export function UserScratchpad({ title, annotations, onChangeAnnotations }: User
           <input
             type="text"
             autoFocus
+            aria-label="Sticky note text"
             value={stickyDraft}
             onChange={(e) => setStickyDraft(e.target.value)}
             placeholder="Write a note to pin on your scratchpad..."
@@ -224,15 +243,17 @@ export function UserScratchpad({ title, annotations, onChangeAnnotations }: User
 
       <div className="relative notebook-paper aspect-[5/3] w-full rounded-2xl overflow-hidden border border-[var(--border-subtle)] select-none">
         {annotations.length === 0 && !drawingStroke && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <p className="text-sm font-medium text-slate-400 flex items-center gap-2">
-              <Eraser className="w-4 h-4" />
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-4 text-center">
+            <p className="text-sm font-medium text-slate-600 flex items-center gap-2">
+              <Eraser className="w-4 h-4 shrink-0" aria-hidden="true" />
               Your personal workspace — sketch equations or pin notes here without touching the AI board.
             </p>
           </div>
         )}
         <svg
           ref={svgRef}
+          role="img"
+          aria-label={`${title} drawing canvas`}
           data-testid="user-scratchpad-svg"
           viewBox={`0 0 ${BOARD_WIDTH} ${BOARD_HEIGHT}`}
           className="w-full h-full cursor-crosshair touch-none"
@@ -244,6 +265,27 @@ export function UserScratchpad({ title, annotations, onChangeAnnotations }: User
           {drawingStroke && renderScratchpadAnnotation(drawingStroke)}
         </svg>
       </div>
+
+      {stickyNotes.length > 0 && (
+        <div className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-3 py-2.5 space-y-2">
+          <p className="text-xs font-bold text-[var(--text-ink)]">Pinned Sticky Notes ({stickyNotes.length})</p>
+          <ul className="space-y-1.5">
+            {stickyNotes.map((note) => (
+              <li key={note.id} className="flex items-center justify-between gap-2 text-xs text-[var(--text-ink)]">
+                <span className="truncate">{note.text}</span>
+                <button
+                  type="button"
+                  onClick={() => onChangeAnnotations(annotations.filter((a) => a.id !== note.id))}
+                  aria-label={`Delete sticky note: ${note.text || 'note'}`}
+                  className="px-2 py-1 rounded-md text-[var(--accent-coral)] hover:bg-[var(--bg-surface)] font-semibold shrink-0"
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

@@ -13,6 +13,7 @@ interface ByokModalProps {
 
 export function ByokModal({ open, reason, providerHighlight, keys, onSave, onClose }: ByokModalProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [form, setForm] = useState<ByokKeys>(keys);
 
   useEffect(() => {
@@ -22,8 +23,21 @@ export function ByokModal({ open, reason, providerHighlight, keys, onSave, onClo
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    else if (!open && dialog.open) dialog.close();
+    if (open && !dialog.open) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      dialog.showModal();
+    } else if (!open && dialog.open) {
+      dialog.close();
+      previousFocusRef.current?.focus?.();
+      previousFocusRef.current = null;
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open && previousFocusRef.current) {
+      previousFocusRef.current.focus?.();
+      previousFocusRef.current = null;
+    }
   }, [open]);
 
   if (!open) return null;

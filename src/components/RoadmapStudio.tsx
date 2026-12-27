@@ -620,7 +620,7 @@ export function RoadmapStudio({
                   onChange={(e) => setCopilotInput(e.target.value)}
                   placeholder="Ask anything"
                   aria-label="Ask AI Copilot anything"
-                  className="w-full bg-transparent text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none"
+                  className="w-full bg-transparent text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] rounded-md"
                 />
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -637,7 +637,7 @@ export function RoadmapStudio({
                       value={copilotMode}
                       onChange={(e) => setCopilotMode(e.target.value as 'ask' | 'quiz' | 'coach')}
                       aria-label="Copilot mode"
-                      className="bg-transparent text-[12px] font-medium text-[var(--nw-editorial-muted)] hover:text-[var(--nw-editorial-ink)] focus:outline-none cursor-pointer"
+                      className="bg-transparent text-[12px] font-medium text-[var(--nw-editorial-muted)] hover:text-[var(--nw-editorial-ink)] rounded-md cursor-pointer"
                     >
                       <option value="ask">Ask mode</option>
                       <option value="quiz">Quiz mode</option>
@@ -1018,17 +1018,19 @@ export function RoadmapStudio({
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <input
                             type="text"
+                            aria-label="Milestone reflection"
                             value={reflectionInput}
                             onChange={(e) => setReflectionInput(e.target.value)}
                             placeholder="What did you ship or discover?"
-                            className="px-3.5 py-2 rounded-lg nw-matte-box text-xs text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none"
+                            className="px-3.5 py-2 rounded-lg nw-matte-box text-xs text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)]"
                           />
                           <input
                             type="text"
+                            aria-label="Troubleshooting note"
                             value={troubleshootingInput}
                             onChange={(e) => setTroubleshootingInput(e.target.value)}
                             placeholder="Any bug/fix to remember?"
-                            className="px-3.5 py-2 rounded-lg nw-matte-box text-xs text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none"
+                            className="px-3.5 py-2 rounded-lg nw-matte-box text-xs text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)]"
                           />
                         </div>
 
@@ -1113,7 +1115,11 @@ export function RoadmapStudio({
                           {copiedLabel === 'mcp' ? 'Copied' : 'Copy'}
                         </button>
                       </div>
-                      <pre className="rounded-xl bg-[var(--nw-code-bg)] border border-[var(--nw-hairline)] p-4 text-xs font-mono-tabular text-[#E5E0D8] overflow-x-auto">
+                      <pre
+                        tabIndex={0}
+                        aria-label="VS Code MCP configuration JSON"
+                        className="rounded-xl bg-[var(--nw-code-bg)] border border-[var(--nw-hairline)] p-4 text-xs font-mono-tabular text-[#E5E0D8] overflow-x-auto"
+                      >
                         {buildVsCodeMcpConfig(window.location.origin, mcpToken)}
                       </pre>
                     </div>
@@ -1132,7 +1138,11 @@ export function RoadmapStudio({
                           {copiedLabel === 'bridge' ? 'Copied' : 'Copy Script'}
                         </button>
                       </div>
-                      <pre className="rounded-xl bg-[var(--nw-code-bg)] border border-[var(--nw-hairline)] p-4 text-xs font-mono-tabular text-[#E5E0D8] overflow-x-auto max-h-[240px]">
+                      <pre
+                        tabIndex={0}
+                        aria-label="Local MCP bridge script"
+                        className="rounded-xl bg-[var(--nw-code-bg)] border border-[var(--nw-hairline)] p-4 text-xs font-mono-tabular text-[#E5E0D8] overflow-x-auto max-h-[240px]"
+                      >
                         {buildLocalMcpBridgeScript(window.location.origin, mcpToken)}
                       </pre>
                     </div>
@@ -1153,7 +1163,11 @@ export function RoadmapStudio({
                       {copiedLabel === 'portfolio' ? 'Copied Markdown' : 'Copy Markdown'}
                     </button>
                   </div>
-                  <pre className="rounded-xl bg-[var(--nw-code-bg)] border border-[var(--nw-hairline)] p-5 text-xs font-mono-tabular text-[#E5E0D8] whitespace-pre-wrap">
+                  <pre
+                    tabIndex={0}
+                    aria-label="Proof-of-work portfolio markdown"
+                    className="rounded-xl bg-[var(--nw-code-bg)] border border-[var(--nw-hairline)] p-5 text-xs font-mono-tabular text-[#E5E0D8] whitespace-pre-wrap"
+                  >
                     {portfolioMarkdown}
                   </pre>
                 </div>
@@ -1366,10 +1380,11 @@ export function RoadmapStudio({
             <Search className="w-3.5 h-3.5 text-[var(--nw-editorial-muted)] absolute left-3 top-3" />
             <input
               type="text"
+              aria-label="Search roadmaps or projects"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search roadmaps or projects…"
-              className="w-full pl-9 pr-3.5 py-2 rounded-lg nw-matte-box text-xs text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none"
+              className="w-full pl-9 pr-3.5 py-2 rounded-lg nw-matte-box text-xs text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)]"
             />
           </div>
         </div>

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { CollegeCourse, McpToolSpec, RoadmapPlan } from '../src/shared/types';
 import { applyMilestoneCompletion, calculateDailyUsage, findMilestoneById, getTodayDateKey } from '../src/utils/pacing';
@@ -7,6 +8,7 @@ import { adaptiveScrapeUrl, searchTavilyStudyResources } from './scraperAndTavil
 
 interface WorkspaceSnapshot {
   key: string;
+  ownerUid?: string;
   studentName: string;
   roadmap: RoadmapPlan | null;
   courses: CollegeCourse[];
@@ -14,8 +16,66 @@ interface WorkspaceSnapshot {
   updatedAt: string;
 }
 
+interface RegisteredTokenRecord {
+  workspaceKey: string;
+  uid?: string;
+  createdAt: number;
+  lastUsedAt: number;
+}
+
 const MAX_WORKSPACES = 250;
+const MAX_REGISTERED_TOKENS = 500;
+const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const workspaceStore = new Map<string, WorkspaceSnapshot>();
+const registeredTokens = new Map<string, RegisteredTokenRecord>();
+
+function hashMcpToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken.trim()).digest('hex');
+}
+
+function pruneExpiredTokens(now = Date.now()): void {
+  for (const [hash, rec] of registeredTokens) {
+    if (now - rec.lastUsedAt > TOKEN_TTL_MS) {
+      registeredTokens.delete(hash);
+    }
+  }
+  while (registeredTokens.size >= MAX_REGISTERED_TOKENS) {
+    const oldest = registeredTokens.keys().next().value;
+    if (oldest === undefined) break;
+    registeredTokens.delete(oldest);
+  }
+}
+
+export function registerMcpTokenForWorkspace(rawToken: string, workspaceKey: string, uid?: string): boolean {
+  const trimmed = rawToken.trim();
+  if (!isValidMcpBearerToken(trimmed)) return false;
+  const now = Date.now();
+  pruneExpiredTokens(now);
+  const hash = hashMcpToken(trimmed);
+  registeredTokens.delete(hash);
+  registeredTokens.set(hash, {
+    workspaceKey,
+    uid,
+    createdAt: now,
+    lastUsedAt: now,
+  });
+  return true;
+}
+
+export function issueServerMcpToken(workspaceKey: string, uid?: string): string {
+  const token = `aha_${crypto.randomBytes(24).toString('base64url')}`;
+  registerMcpTokenForWorkspace(token, workspaceKey, uid);
+  return token;
+}
+
+export function clearMcpStateForTests(): void {
+  workspaceStore.clear();
+  registeredTokens.clear();
+}
+
+export function getMcpWorkspaceCountForTests(): number {
+  return workspaceStore.size;
+}
 
 export const MCP_TOOLS: McpToolSpec[] = [
   {
@@ -79,7 +139,7 @@ export const MCP_TOOLS: McpToolSpec[] = [
   },
 ];
 
-async function resolveWorkspaceKey(req: Request): Promise<{ key: string; authenticatedUid?: string }> {
+export async function resolveWorkspaceKey(req: Request): Promise<{ key: string; authenticatedUid?: string }> {
   const firebaseToken = req.header('x-firebase-id-token')?.trim();
   const authHeader = req.headers.authorization;
   const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -87,14 +147,58 @@ async function resolveWorkspaceKey(req: Request): Promise<{ key: string; authent
   const candidateJwt = firebaseToken || (bearer.includes('.') ? bearer : '');
   if (candidateJwt) {
     const verified = await verifyFirebaseIdToken(candidateJwt);
-    return { key: `uid:${verified.uid}`, authenticatedUid: verified.uid };
+    const workspaceKey = `uid:${verified.uid}`;
+    // If the authenticated user also presents a valid session Bearer token, bind it to their verified UID
+    if (bearer && !bearer.includes('.') && isValidMcpBearerToken(bearer)) {
+      registerMcpTokenForWorkspace(bearer, workspaceKey, verified.uid);
+    }
+    return { key: workspaceKey, authenticatedUid: verified.uid };
   }
 
   if (bearer && isValidMcpBearerToken(bearer)) {
-    return { key: `tok:${bearer}` };
+    const hash = hashMcpToken(bearer);
+    const record = registeredTokens.get(hash);
+    if (record && Date.now() - record.lastUsedAt <= TOKEN_TTL_MS) {
+      record.lastUsedAt = Date.now();
+      return { key: record.workspaceKey, authenticatedUid: record.uid };
+    }
   }
 
-  throw new Error('Unauthorized: provide a valid Authorization Bearer workspace token or Firebase ID token.');
+  throw new Error(
+    'Unauthorized: provide a verified Firebase ID token or a server-registered Authorization Bearer MCP token.'
+  );
+}
+
+export async function handleIssueMcpToken(req: Request, res: Response) {
+  const firebaseToken = req.header('x-firebase-id-token')?.trim();
+  const authHeader = req.headers.authorization;
+  const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const candidateJwt = firebaseToken || (bearer.includes('.') ? bearer : '');
+
+  if (candidateJwt) {
+    try {
+      const verified = await verifyFirebaseIdToken(candidateJwt);
+      const token = issueServerMcpToken(`uid:${verified.uid}`, verified.uid);
+      return res.json({ ok: true, token, authenticatedUid: verified.uid });
+    } catch (err) {
+      return res.status(401).json({
+        errorCode: 'UNAUTHORIZED',
+        message: err instanceof Error ? err.message : 'Invalid Firebase ID token.',
+      });
+    }
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(401).json({
+      errorCode: 'UNAUTHORIZED',
+      message: 'Sign in with Google to issue a verified MCP workspace token.',
+    });
+  }
+
+  // Local dev convenience: issue a server-registered dev workspace token
+  const devWorkspaceKey = `dev:${crypto.randomBytes(12).toString('hex')}`;
+  const token = issueServerMcpToken(devWorkspaceKey);
+  return res.json({ ok: true, token, authenticatedUid: null });
 }
 
 export function getOrInitWorkspace(key: string): WorkspaceSnapshot {

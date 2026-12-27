@@ -35,9 +35,10 @@ import {
 } from './server/egmSecurityGuard';
 import { processUploadedAttachment } from './server/fileProcessor';
 import { callSmartAiJson, callSmartAiText, isGeminiConfigured, synthesizeGeminiTtsWav } from './server/geminiClient';
-import { handleGetWorkspaceState, handleMcpRpc, handleMcpSync } from './server/mcpServer';
+import { handleGetWorkspaceState, handleIssueMcpToken, handleMcpRpc, handleMcpSync } from './server/mcpServer';
 import { ApiQuotaError, type NvidiaRequestContext } from './server/nvidiaClient';
 import { getFramesManifest } from './server/omniMedia';
+import { createRateLimiter } from './server/rateLimit';
 import {
   adaptiveScrapeUrl,
   extractTopicKeywords,
@@ -46,30 +47,77 @@ import {
   searchEducationalWebImages,
   searchTavilyStudyResources,
 } from './server/scraperAndTavily';
-import { assertSafeExternalUrl, fetchSafeExternal } from './server/urlSecurity';
+import {
+  encodeRepoPathForGitHub,
+  fetchSafeExternal,
+  readResponseBodyWithLimit,
+  sanitizeRelativeRepoPath,
+} from './server/urlSecurity';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
+const REQUIRE_AUTH_FOR_HOST_AI =
+  process.env.REQUIRE_AUTH_FOR_HOST_AI !== undefined
+    ? process.env.REQUIRE_AUTH_FOR_HOST_AI.toLowerCase() === 'true'
+    : isProduction;
 
-// Lightweight per-IP sliding window rate limiter
+const ALLOWED_WIKIMEDIA_IMAGE_HOSTS = new Set([
+  'upload.wikimedia.org',
+  'commons.wikimedia.org',
+  'thumb.wikimedia.org',
+  'en.wikipedia.org',
+]);
+
+const MAX_IMAGE_PROXY_BYTES = 8 * 1024 * 1024; // 8 MiB hard cap
+
+export function isAllowedWikimediaImageHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/\.$/, '');
+  return ALLOWED_WIKIMEDIA_IMAGE_HOSTS.has(lower) || lower.endsWith('.wikimedia.org');
+}
+
+// Bounded per-IP sliding window rate limiter (with TTL + hard max-bucket cap)
 function rateLimit(maxPerMinute: number) {
-  const buckets = new Map<string, { count: number; resetAt: number }>();
-  return (req: Request, res: Response, next: NextFunction) => {
-    const ip = req.ip || req.socket.remoteAddress || 'local';
-    const now = Date.now();
-    const existing = buckets.get(ip);
-    if (!existing || now > existing.resetAt) {
-      buckets.set(ip, { count: 1, resetAt: now + 60_000 });
+  return createRateLimiter({ maxPerMinute, windowMs: 60_000, maxBuckets: 5_000 }).middleware;
+}
+
+// Authentication gate for host-funded AI, OCR, TTS, scraping, and outbound fetch endpoints.
+// Defaults to required in production (REQUIRE_AUTH_FOR_HOST_AI=true) while preserving local dev ergonomics.
+function requireAuthOrByok(options: { allowNvidiaByok?: boolean; allowGithubByok?: boolean } = { allowNvidiaByok: true }) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    if (!REQUIRE_AUTH_FOR_HOST_AI) {
       return next();
     }
-    if (existing.count >= maxPerMinute) {
-      return res.status(429).json({
-        errorCode: 'QUOTA_EXCEEDED',
-        message: 'Too many requests in a minute. Please pause briefly and try again.',
-      });
+
+    const firebaseHeader = req.header('x-firebase-id-token')?.trim();
+    const authHeader = req.headers.authorization;
+    const bearerJwt = authHeader?.startsWith('Bearer ') && authHeader.slice(7).includes('.')
+      ? authHeader.slice(7).trim()
+      : '';
+    const candidateJwt = firebaseHeader || bearerJwt;
+
+    if (candidateJwt) {
+      try {
+        await verifyFirebaseIdToken(candidateJwt);
+        return next();
+      } catch (err) {
+        return res.status(401).json({
+          errorCode: 'UNAUTHORIZED',
+          message: err instanceof Error ? err.message : 'Invalid or expired authentication token.',
+        });
+      }
     }
-    existing.count += 1;
-    next();
+
+    if (options.allowNvidiaByok && req.header('x-user-nvidia-key')?.trim()) {
+      return next();
+    }
+    if (options.allowGithubByok && req.header('x-user-github-token')?.trim()) {
+      return next();
+    }
+
+    return res.status(401).json({
+      errorCode: 'UNAUTHORIZED',
+      message: 'Authentication required. Sign in with Google or configure your own API key in Settings.',
+    });
   };
 }
 
@@ -271,7 +319,15 @@ NON-NEGOTIABLE WRITING & PEDAGOGY RULES (LIKE AHABOARD.AI):
 
 async function startServer() {
   const app = express();
-  app.set('trust proxy', 1);
+  // Only trust reverse-proxy X-Forwarded-For headers when explicitly configured via TRUST_PROXY
+  const trustProxyEnv = process.env.TRUST_PROXY?.trim();
+  if (trustProxyEnv === 'true') {
+    app.set('trust proxy', 1);
+  } else if (trustProxyEnv && /^\d+$/.test(trustProxyEnv)) {
+    app.set('trust proxy', Number(trustProxyEnv));
+  } else {
+    app.set('trust proxy', false);
+  }
   app.use(express.json({ limit: '16mb' }));
 
   // 1. Health check
@@ -301,9 +357,14 @@ async function startServer() {
     }
   });
 
-  // 3. Media frames manifest
-  app.get('/api/media/frames', (_req, res) => {
-    res.json(getFramesManifest());
+  // 3. Media frames manifest (cached async fs.promises — never blocks event loop)
+  app.get('/api/media/frames', async (_req, res) => {
+    try {
+      const manifest = await getFramesManifest();
+      res.json(manifest);
+    } catch (err) {
+      sendRouteError(res, err);
+    }
   });
 
   // 4. Safe educational image proxy (Wikimedia/Wikipedia -> same-origin for SVG & PNG export)
@@ -311,38 +372,48 @@ async function startServer() {
     try {
       const rawUrl = String(req.query.url || '').trim();
       if (!rawUrl) return res.status(400).send('Missing url');
-      const parsed = await assertSafeExternalUrl(rawUrl, { allowHttp: false });
-      const allowedHosts = new Set([
-        'upload.wikimedia.org',
-        'commons.wikimedia.org',
-        'thumb.wikimedia.org',
-        'en.wikipedia.org',
-      ]);
-      if (!allowedHosts.has(parsed.hostname) && !parsed.hostname.endsWith('.wikimedia.org')) {
-        return res.status(403).send('Host not allowed for whiteboard image proxy.');
-      }
-      const upstream = await fetchSafeExternal(parsed.toString(), {
-        headers: { 'User-Agent': 'AhaboardStudio/1.0 (educational whiteboard)' },
-        signal: AbortSignal.timeout(7000),
-      });
+      const upstream = await fetchSafeExternal(
+        rawUrl,
+        {
+          headers: { 'User-Agent': 'AhaboardStudio/1.0 (educational whiteboard)' },
+          signal: AbortSignal.timeout(7000),
+        },
+        {
+          allowHttp: false,
+          maxRedirects: 3,
+          hostValidator: isAllowedWikimediaImageHost,
+        }
+      );
       if (!upstream.ok) {
         return res.status(502).send('Upstream image unavailable');
       }
       const contentType = upstream.headers.get('content-type') || 'image/jpeg';
       if (!/^image\/(png|jpeg|jpg|webp|gif)/i.test(contentType)) {
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // Ignore
+        }
         return res.status(415).send('Unsupported image content type');
       }
-      const buf = Buffer.from(await upstream.arrayBuffer());
+      const buf = await readResponseBodyWithLimit(upstream, MAX_IMAGE_PROXY_BYTES);
       res.setHeader('Content-Type', contentType);
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.send(buf);
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('not permitted by allowlist') || msg.includes('Disallowed URL scheme')) {
+        return res.status(403).send('Host or scheme not allowed for whiteboard image proxy.');
+      }
+      if (msg.includes('exceeds maximum allowed size')) {
+        return res.status(413).send('Upstream image exceeds maximum allowed size.');
+      }
       res.status(502).send('Image proxy error');
     }
   });
 
   // 5. Upload & OCR / PDF extraction
-  app.post('/api/upload/extract', rateLimit(30), async (req, res) => {
+  app.post('/api/upload/extract', rateLimit(30), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const { fileName, mimeType, base64Data } = req.body as {
         fileName?: string;
@@ -365,7 +436,7 @@ async function startServer() {
   });
 
   // 6. Keyless Live Web Topic Research & Images (NO URL and NO Scrapling required!)
-  app.post('/api/research/topic', rateLimit(60), async (req, res) => {
+  app.post('/api/research/topic', rateLimit(60), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const { topic } = req.body as { topic?: string };
       if (!topic?.trim()) {
@@ -383,7 +454,7 @@ async function startServer() {
   });
 
   // 7. Whiteboard Lecture Generation (Full 1400x840 Left-to-Right + Live Web Diagrams + MCQ Checkpoints)
-  app.post('/api/tutor/lesson', rateLimit(30), async (req, res) => {
+  app.post('/api/tutor/lesson', rateLimit(30), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const {
         mode = 'topic',
@@ -604,7 +675,7 @@ Return STRICT JSON matching this exact shape:
   });
 
   // 8. Expand Whiteboard Sections progressively (with live web images & varied visuals)
-  app.post('/api/tutor/lesson/expand', rateLimit(30), async (req, res) => {
+  app.post('/api/tutor/lesson/expand', rateLimit(30), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const { lesson, chapterIndex = 1 } = req.body as {
         lesson?: WhiteboardLesson;
@@ -697,7 +768,7 @@ Return STRICT JSON:
   });
 
   // 8b. Wrong MCQ Remediation: Explain 1 step below visually on the board before returning to main topic
-  app.post('/api/tutor/remediate', rateLimit(40), async (req, res) => {
+  app.post('/api/tutor/remediate', rateLimit(40), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const { lessonTitle, stepTitle, language = 'English', quiz, chosenOptionIndex } = req.body as {
         lessonTitle?: string;
@@ -822,7 +893,7 @@ Return STRICT JSON:
   });
 
   // 9. Mid-lecture Student Interrupt & Visual Clarification
-  app.post('/api/tutor/interrupt', rateLimit(40), async (req, res) => {
+  app.post('/api/tutor/interrupt', rateLimit(40), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const { lesson, studentQuestion, currentStepIndex = 0 } = req.body as {
         lesson?: WhiteboardLesson;
@@ -883,7 +954,7 @@ Return STRICT JSON:
   });
 
   // 10. Neural Voice TTS (Edge TTS with automatic Gemini Flash TTS fallback!)
-  app.post('/api/tutor/tts', rateLimit(90), async (req, res) => {
+  app.post('/api/tutor/tts', rateLimit(90), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const { text, language } = req.body as { text?: string; language?: string };
       const cleanText = stripDangerousControlChars(text || '').trim().slice(0, 2400);
@@ -914,7 +985,7 @@ Return STRICT JSON:
   });
 
   // 11. Roadmap Architect Chat (Interactive 3-question tailoring)
-  app.post('/api/roadmap/create-chat', rateLimit(40), async (req, res) => {
+  app.post('/api/roadmap/create-chat', rateLimit(40), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const { topic, planMode = 'course_x_project', messages = [], attachmentText } = req.body as {
         topic?: string;
@@ -991,7 +1062,7 @@ Return JSON:
   });
 
   // 12. Roadmap Generation (Works with Gemini + Live Google Search Resources — ZERO Scrapling or Tavily key required!)
-  app.post('/api/roadmap/generate', rateLimit(25), async (req, res) => {
+  app.post('/api/roadmap/generate', rateLimit(25), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const {
         goal,
@@ -1187,7 +1258,7 @@ Return STRICT JSON:
   });
 
   // 12b. NextWork-Style Split-Screen AI Copilot Chat (Answers, Quizzes & Coaches on Active Roadmap/Project)
-  app.post('/api/roadmap/copilot-chat', rateLimit(50), async (req, res) => {
+  app.post('/api/roadmap/copilot-chat', rateLimit(50), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const {
         roadmapTitle,
@@ -1250,7 +1321,7 @@ Respond helpfully to the learner's latest message:`,
   });
 
   // 13. Roadmap Starter Scaffold (EGM-audited inputs & scaffold output)
-  app.post('/api/roadmap/scaffold', rateLimit(20), async (req, res) => {
+  app.post('/api/roadmap/scaffold', rateLimit(20), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const { projectTitle, summary, techStack = [] } = req.body as {
         projectTitle?: string;
@@ -1291,7 +1362,7 @@ Return JSON: { "files": [{ "path": "README.md", "language": "markdown", "content
   });
 
   // 14. Roadmap Export to GitHub (EGM path-traversal, workflow overwrite & secret-leak guard)
-  app.post('/api/roadmap/export-github', rateLimit(15), async (req, res) => {
+  app.post('/api/roadmap/export-github', rateLimit(15), requireAuthOrByok({ allowNvidiaByok: false, allowGithubByok: true }), async (req, res) => {
     try {
       const token = req.header('x-user-github-token')?.trim();
       if (!token) {
@@ -1301,11 +1372,20 @@ Return JSON: { "files": [{ "path": "README.md", "language": "markdown", "content
           message: 'Enter a GitHub Personal Access Token (repo scope) in API Settings to push directly to GitHub.',
         });
       }
-      const { repoName, description = 'Generated with Ahaboard Studio', files = [] } = req.body as {
+      const {
+        repoName,
+        description = 'Generated with Ahaboard Studio',
+        files = [],
+        isPrivate,
+        visibility,
+      } = req.body as {
         repoName?: string;
         description?: string;
         files?: ScaffoldFile[];
+        isPrivate?: boolean;
+        visibility?: 'private' | 'public';
       };
+      const shouldBePrivate = isPrivate === false || visibility === 'public' ? false : true;
       const textAudit = await auditTextWithGoldfish(`${repoName || ''}\n${description}`, {
         ctx: getNvidiaCtx(req),
         deepModelCheck: false,
@@ -1331,7 +1411,7 @@ Return JSON: { "files": [{ "path": "README.md", "language": "markdown", "content
           'Content-Type': 'application/json',
           'User-Agent': 'AhaboardStudio',
         },
-        body: JSON.stringify({ name: cleanName, description, auto_init: true, private: false }),
+        body: JSON.stringify({ name: cleanName, description, auto_init: true, private: shouldBePrivate }),
       });
 
       if (createRes.status === 401 || createRes.status === 403) {
@@ -1348,9 +1428,10 @@ Return JSON: { "files": [{ "path": "README.md", "language": "markdown", "content
       const repoJson = (await createRes.json()) as { full_name: string; html_url: string };
 
       const uploadedFiles: string[] = [];
-      for (const f of files.slice(0, 10)) {
-        const filePath = sanitizeRelativeFilePath(f.path);
-        const putRes = await fetch(`https://api.github.com/repos/${repoJson.full_name}/contents/${filePath}`, {
+      for (const f of files.slice(0, 25)) {
+        const filePath = sanitizeRelativeRepoPath(f.path);
+        const encodedPath = encodeRepoPathForGitHub(filePath);
+        const putRes = await fetch(`https://api.github.com/repos/${repoJson.full_name}/contents/${encodedPath}`, {
           method: 'PUT',
           headers: {
             Authorization: `Bearer ${token}`,
@@ -1380,7 +1461,7 @@ Return JSON: { "files": [{ "path": "README.md", "language": "markdown", "content
   });
 
   // 15. College MCP & Research Endpoints
-  app.post('/api/college/research-topic', rateLimit(40), async (req, res) => {
+  app.post('/api/college/research-topic', rateLimit(40), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const { topic } = req.body as { topic?: string };
       if (!topic?.trim()) {
@@ -1439,7 +1520,7 @@ Return JSON: { "title": "...", "code": "${fallbackCode}", "topics": ["5 to 7 tes
     }
   });
 
-  app.post('/api/college/scrape-url', rateLimit(25), async (req, res) => {
+  app.post('/api/college/scrape-url', rateLimit(25), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const { url } = req.body as { url?: string };
       if (!url?.trim()) {
@@ -1469,7 +1550,7 @@ Return JSON: { "title": "...", "code": "${fallbackCode}", "topics": ["5 to 7 tes
     }
   });
 
-  app.post('/api/college/parse-syllabus', rateLimit(25), async (req, res) => {
+  app.post('/api/college/parse-syllabus', rateLimit(25), requireAuthOrByok({ allowNvidiaByok: true }), async (req, res) => {
     try {
       const { rawText, text, fileName = 'Uploaded Syllabus' } = req.body as {
         rawText?: string;
@@ -1516,7 +1597,7 @@ Return JSON: { "title": "...", "code": "CS 101", "topics": ["up to 8"], "traps":
     }
   });
 
-  app.post('/api/college/moodle', async (req, res) => {
+  app.post('/api/college/moodle', rateLimit(25), requireAuthOrByok({ allowNvidiaByok: false }), async (req, res) => {
     const body = req.body as { siteUrl?: string; moodleUrl?: string; token?: string };
     const targetSiteUrl = stripDangerousControlChars(body.siteUrl || body.moodleUrl || '').trim();
     const token = stripDangerousControlChars(body.token || '').trim();
@@ -1528,8 +1609,7 @@ Return JSON: { "title": "...", "code": "CS 101", "topics": ["up to 8"], "traps":
       if (!urlAudit.safe) {
         return res.status(400).json({ errorCode: 'EGM_SECURITY_BLOCK', message: urlAudit.reason });
       }
-      const parsedSiteUrl = await assertSafeExternalUrl(targetSiteUrl);
-      const cleanBase = parsedSiteUrl.origin;
+      const cleanBase = new URL(targetSiteUrl).origin;
       const infoUrl = `${cleanBase}/webservice/rest/server.php?wstoken=${encodeURIComponent(
         token
       )}&wsfunction=core_webservice_get_site_info&moodlewsrestformat=json`;
@@ -1563,7 +1643,7 @@ Return JSON: { "title": "...", "code": "CS 101", "topics": ["up to 8"], "traps":
     }
   });
 
-  app.post('/api/college/ics', async (req, res) => {
+  app.post('/api/college/ics', rateLimit(25), requireAuthOrByok({ allowNvidiaByok: false }), async (req, res) => {
     try {
       const { icsUrl, icsText, icsContent, courseTitle = 'College Calendar Schedule', courseCode = 'CAL-ICS' } = req.body as {
         icsUrl?: string;
@@ -1617,10 +1697,11 @@ Return JSON: { "title": "...", "code": "CS 101", "topics": ["up to 8"], "traps":
     }
   });
 
-  // 16. MCP Server Routes
-  app.post('/api/mcp/sync', handleMcpSync);
-  app.get('/api/mcp/workspace', handleGetWorkspaceState);
-  app.post('/api/mcp', handleMcpRpc);
+  // 16. MCP Server Routes (rate-limited + server-verified auth/token registry)
+  app.post('/api/mcp/token', rateLimit(30), handleIssueMcpToken);
+  app.post('/api/mcp/sync', rateLimit(60), handleMcpSync);
+  app.get('/api/mcp/workspace', rateLimit(60), handleGetWorkspaceState);
+  app.post('/api/mcp', rateLimit(60), handleMcpRpc);
 
   // 17. Vite Dev Middleware / Production Static Assets
   if (!isProduction) {

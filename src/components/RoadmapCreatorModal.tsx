@@ -23,6 +23,8 @@ const TOPIC_SUGGESTIONS = [
 
 export function RoadmapCreatorModal({ open, byok, onClose, onContinue }: RoadmapCreatorModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const modalRef = useRef<HTMLFormElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [topic, setTopic] = useState('');
   const [planMode, setPlanMode] = useState<RoadmapPlanMode>('course_x_project');
   const [attachmentName, setAttachmentName] = useState<string | undefined>();
@@ -31,12 +33,50 @@ export function RoadmapCreatorModal({ open, byok, onClose, onContinue }: Roadmap
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      if (previousFocusRef.current) {
+        previousFocusRef.current.focus?.();
+        previousFocusRef.current = null;
+      }
+      return;
+    }
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    const focusTimer = window.setTimeout(() => {
+      const focusables = modalRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), [tabindex]:not([tabindex="-1"])'
+      );
+      focusables?.[0]?.focus();
+    }, 10);
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && modalRef.current) {
+        const focusables = Array.from(
+          modalRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -80,6 +120,7 @@ export function RoadmapCreatorModal({ open, byok, onClose, onContinue }: Roadmap
       }}
     >
       <form
+        ref={modalRef}
         onSubmit={handleSubmit}
         className="w-full max-w-xl rounded-2xl border border-[var(--nw-hairline-strong)] bg-[var(--nw-canvas-bg)] text-[var(--nw-editorial-ink)] p-6 sm:p-7 space-y-5 shadow-2xl"
       >
@@ -132,6 +173,7 @@ export function RoadmapCreatorModal({ open, byok, onClose, onContinue }: Roadmap
               <button
                 key={item.id}
                 type="button"
+                aria-pressed={active}
                 data-testid={`mode-${item.id}`}
                 onClick={() => setPlanMode(item.id)}
                 className={`rounded-xl p-3.5 text-left border transition-colors space-y-1 ${
@@ -153,11 +195,12 @@ export function RoadmapCreatorModal({ open, byok, onClose, onContinue }: Roadmap
         <div className="rounded-xl p-3.5 space-y-2.5 nw-matte-box">
           <textarea
             rows={3}
+            aria-label="Describe what you want to learn or build"
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
             data-testid="roadmap-topic-input"
             placeholder="What do you want to learn or build? (e.g. Build a real-time RAG document assistant with React + TypeScript)"
-            className="w-full bg-transparent text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none resize-none"
+            className="w-full bg-transparent text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] rounded-lg focus-visible:ring-2 focus-visible:ring-[var(--nw-accent)] resize-none"
           />
 
           <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--nw-hairline)]">

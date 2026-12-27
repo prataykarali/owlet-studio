@@ -1,10 +1,8 @@
 import { initializeApp } from 'firebase/app';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
-  Timestamp,
   collection,
   doc,
-  getDoc,
   getDocFromServer,
   getDocs,
   getFirestore,
@@ -129,35 +127,36 @@ function sanitizeId(id: string): string {
   return cleaned || `doc_${Date.now()}`;
 }
 
+// Tracks Firestore document paths already known to exist in this session so
+// updates skip a sequential getDoc() read-before-write round-trip.
+const knownCloudDocPaths = new Set<string>();
+
 export async function ensureUserProfile(user: User, mcpTokenId: string): Promise<void> {
   const path = `users/${user.uid}`;
   try {
     const ref = doc(db, 'users', user.uid);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
+    const isKnown = knownCloudDocPaths.has(path);
+    await setDoc(
+      ref,
+      {
         uid: user.uid,
         displayName: (user.displayName || user.email || 'Student Builder').slice(0, 120),
-        preferredLanguage: 'English',
-        dailyLimitMinutes: 60,
-        dailyTaskCap: 2,
-        weeklyHourCap: 6,
-        streakDays: 1,
         mcpTokenId,
-        createdAt: serverTimestamp(),
+        ...(isKnown
+          ? {}
+          : {
+              preferredLanguage: 'English',
+              dailyLimitMinutes: 60,
+              dailyTaskCap: 2,
+              weeklyHourCap: 6,
+              streakDays: 1,
+              createdAt: serverTimestamp(),
+            }),
         updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(
-        ref,
-        {
-          displayName: (user.displayName || user.email || 'Student Builder').slice(0, 120),
-          mcpTokenId,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    }
+      },
+      { merge: true }
+    );
+    knownCloudDocPaths.add(path);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -168,29 +167,30 @@ export async function saveBoardToCloud(user: User, lesson: WhiteboardLesson): Pr
   const path = `users/${user.uid}/boards/${safeId}`;
   try {
     const ref = doc(db, 'users', user.uid, 'boards', safeId);
-    const existingSnap = await getDoc(ref);
-    const createdAt =
-      existingSnap.exists() && existingSnap.data()?.createdAt instanceof Timestamp
-        ? existingSnap.data().createdAt
-        : serverTimestamp();
-    await setDoc(ref, {
-      id: safeId,
-      ownerId: user.uid,
-      mode: lesson.mode,
-      lectureDepth: lesson.lectureDepth || 'quick',
-      estimatedMinutes: Math.max(1, Math.min(180, Math.round(lesson.estimatedMinutes || 12))),
-      elapsedSeconds: Math.max(0, Math.min(36000, Math.round(lesson.elapsedSeconds || 0))),
-      title: lesson.title.slice(0, 180),
-      subject: lesson.subject.slice(0, 80),
-      language: lesson.language.slice(0, 40),
-      prompt: lesson.prompt.slice(0, 4000),
-      steps: lesson.steps.slice(0, 60),
-      transcript: lesson.transcript.slice(0, 150),
-      quiz: (lesson.quiz ?? []).slice(0, 30),
-      traps: (lesson.traps ?? []).slice(0, 30),
-      createdAt,
-      updatedAt: serverTimestamp(),
-    });
+    const isKnown = knownCloudDocPaths.has(path);
+    await setDoc(
+      ref,
+      {
+        id: safeId,
+        ownerId: user.uid,
+        mode: lesson.mode,
+        lectureDepth: lesson.lectureDepth || 'quick',
+        estimatedMinutes: Math.max(1, Math.min(180, Math.round(lesson.estimatedMinutes || 12))),
+        elapsedSeconds: Math.max(0, Math.min(36000, Math.round(lesson.elapsedSeconds || 0))),
+        title: lesson.title.slice(0, 180),
+        subject: lesson.subject.slice(0, 80),
+        language: lesson.language.slice(0, 40),
+        prompt: lesson.prompt.slice(0, 4000),
+        steps: lesson.steps.slice(0, 60),
+        transcript: lesson.transcript.slice(0, 150),
+        quiz: (lesson.quiz ?? []).slice(0, 30),
+        traps: (lesson.traps ?? []).slice(0, 30),
+        ...(isKnown ? {} : { createdAt: serverTimestamp() }),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    knownCloudDocPaths.add(path);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -202,6 +202,7 @@ export async function loadBoardsFromCloud(user: User): Promise<WhiteboardLesson[
     const q = query(collection(db, 'users', user.uid, 'boards'), orderBy('updatedAt', 'desc'), limit(20));
     const snap = await getDocs(q);
     return snap.docs.map((d) => {
+      knownCloudDocPaths.add(`users/${user.uid}/boards/${d.id}`);
       const data = d.data();
       return {
         id: data.id,
@@ -230,20 +231,21 @@ export async function saveScratchpadToCloud(user: User, pad: UserScratchpad): Pr
   const path = `users/${user.uid}/scratchpads/${safeId}`;
   try {
     const ref = doc(db, 'users', user.uid, 'scratchpads', safeId);
-    const existingSnap = await getDoc(ref);
-    const createdAt =
-      existingSnap.exists() && existingSnap.data()?.createdAt instanceof Timestamp
-        ? existingSnap.data().createdAt
-        : serverTimestamp();
-    await setDoc(ref, {
-      id: safeId,
-      ownerId: user.uid,
-      ...(pad.boardId ? { boardId: sanitizeId(pad.boardId) } : {}),
-      title: pad.title.slice(0, 180),
-      annotations: pad.annotations.slice(0, 250),
-      createdAt,
-      updatedAt: serverTimestamp(),
-    });
+    const isKnown = knownCloudDocPaths.has(path);
+    await setDoc(
+      ref,
+      {
+        id: safeId,
+        ownerId: user.uid,
+        ...(pad.boardId ? { boardId: sanitizeId(pad.boardId) } : {}),
+        title: pad.title.slice(0, 180),
+        annotations: pad.annotations.slice(0, 250),
+        ...(isKnown ? {} : { createdAt: serverTimestamp() }),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    knownCloudDocPaths.add(path);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -255,6 +257,7 @@ export async function loadScratchpadsFromCloud(user: User): Promise<UserScratchp
     const q = query(collection(db, 'users', user.uid, 'scratchpads'), orderBy('updatedAt', 'desc'), limit(20));
     const snap = await getDocs(q);
     return snap.docs.map((d) => {
+      knownCloudDocPaths.add(`users/${user.uid}/scratchpads/${d.id}`);
       const data = d.data();
       return {
         id: data.id,
@@ -273,24 +276,25 @@ export async function saveCourseToCloud(user: User, course: CollegeCourse): Prom
   const path = `users/${user.uid}/courses/${safeId}`;
   try {
     const ref = doc(db, 'users', user.uid, 'courses', safeId);
-    const existingSnap = await getDoc(ref);
-    const createdAt =
-      existingSnap.exists() && existingSnap.data()?.createdAt instanceof Timestamp
-        ? existingSnap.data().createdAt
-        : serverTimestamp();
-    await setDoc(ref, {
-      id: safeId,
-      ownerId: user.uid,
-      title: course.title.slice(0, 180),
-      code: course.code.slice(0, 40),
-      sourceType: course.sourceType,
-      ...(course.sourceUrl ? { sourceUrl: course.sourceUrl.slice(0, 1000) } : {}),
-      deadlines: course.deadlines.slice(0, 50),
-      topics: course.topics.slice(0, 60),
-      traps: course.traps.slice(0, 30),
-      createdAt,
-      updatedAt: serverTimestamp(),
-    });
+    const isKnown = knownCloudDocPaths.has(path);
+    await setDoc(
+      ref,
+      {
+        id: safeId,
+        ownerId: user.uid,
+        title: course.title.slice(0, 180),
+        code: course.code.slice(0, 40),
+        sourceType: course.sourceType,
+        ...(course.sourceUrl ? { sourceUrl: course.sourceUrl.slice(0, 1000) } : {}),
+        deadlines: course.deadlines.slice(0, 50),
+        topics: course.topics.slice(0, 60),
+        traps: course.traps.slice(0, 30),
+        ...(isKnown ? {} : { createdAt: serverTimestamp() }),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    knownCloudDocPaths.add(path);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -302,6 +306,7 @@ export async function loadCoursesFromCloud(user: User): Promise<CollegeCourse[]>
     const q = query(collection(db, 'users', user.uid, 'courses'), orderBy('updatedAt', 'desc'), limit(25));
     const snap = await getDocs(q);
     return snap.docs.map((d) => {
+      knownCloudDocPaths.add(`users/${user.uid}/courses/${d.id}`);
       const data = d.data();
       return {
         id: data.id,
@@ -324,28 +329,29 @@ export async function saveRoadmapToCloud(user: User, roadmap: RoadmapPlan): Prom
   const path = `users/${user.uid}/roadmaps/${safeId}`;
   try {
     const ref = doc(db, 'users', user.uid, 'roadmaps', safeId);
-    const existingSnap = await getDoc(ref);
-    const createdAt =
-      existingSnap.exists() && existingSnap.data()?.createdAt instanceof Timestamp
-        ? existingSnap.data().createdAt
-        : serverTimestamp();
-    await setDoc(ref, {
-      id: safeId,
-      ownerId: user.uid,
-      planMode: roadmap.planMode || 'course_x_project',
-      difficulty: roadmap.difficulty || 'Intermediate',
-      title: roadmap.title.slice(0, 180),
-      goal: roadmap.goal.slice(0, 1000),
-      dailyLimitMinutes: Math.max(15, Math.min(480, Math.round(roadmap.dailyLimitMinutes))),
-      dailyTaskCap: Math.max(1, Math.min(12, Math.round(roadmap.dailyTaskCap))),
-      weeklyHourCap: Math.max(1, Math.min(60, roadmap.weeklyHourCap)),
-      projects: roadmap.projects.slice(0, 12),
-      dailyLog: roadmap.dailyLog ?? {},
-      bookmarked: Boolean(roadmap.bookmarked),
-      portfolioSummary: (roadmap.portfolioSummary ?? '').slice(0, 8000),
-      createdAt,
-      updatedAt: serverTimestamp(),
-    });
+    const isKnown = knownCloudDocPaths.has(path);
+    await setDoc(
+      ref,
+      {
+        id: safeId,
+        ownerId: user.uid,
+        planMode: roadmap.planMode || 'course_x_project',
+        difficulty: roadmap.difficulty || 'Intermediate',
+        title: roadmap.title.slice(0, 180),
+        goal: roadmap.goal.slice(0, 1000),
+        dailyLimitMinutes: Math.max(15, Math.min(480, Math.round(roadmap.dailyLimitMinutes))),
+        dailyTaskCap: Math.max(1, Math.min(12, Math.round(roadmap.dailyTaskCap))),
+        weeklyHourCap: Math.max(1, Math.min(60, roadmap.weeklyHourCap)),
+        projects: roadmap.projects.slice(0, 12),
+        dailyLog: roadmap.dailyLog ?? {},
+        bookmarked: Boolean(roadmap.bookmarked),
+        portfolioSummary: (roadmap.portfolioSummary ?? '').slice(0, 8000),
+        ...(isKnown ? {} : { createdAt: serverTimestamp() }),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    knownCloudDocPaths.add(path);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -357,6 +363,7 @@ export async function loadRoadmapsFromCloud(user: User): Promise<RoadmapPlan[]> 
     const q = query(collection(db, 'users', user.uid, 'roadmaps'), orderBy('updatedAt', 'desc'), limit(15));
     const snap = await getDocs(q);
     return snap.docs.map((d) => {
+      knownCloudDocPaths.add(`users/${user.uid}/roadmaps/${d.id}`);
       const data = d.data();
       return {
         id: data.id,

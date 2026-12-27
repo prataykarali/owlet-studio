@@ -1,4 +1,4 @@
-import { assertSafeExternalUrl } from './urlSecurity';
+import { assertSafeExternalUrl, fetchSafeExternal } from './urlSecurity';
 
 export class ApiQuotaError extends Error {
   errorCode: 'QUOTA_EXCEEDED' | 'INVALID_KEY' | 'MISSING_KEY' | 'UPSTREAM_ERROR';
@@ -66,21 +66,83 @@ const MODEL_PRIORITY: Record<NvidiaRole, ModelCandidate[]> = {
   ],
 };
 
-let cachedLiveModels: { fetchedAt: number; ids: string[] } | null = null;
+const DEFAULT_ALLOWED_NVIDIA_HOSTS = new Set([
+  'integrate.api.nvidia.com',
+  'api.openai.com',
+  'openrouter.ai',
+  'api.groq.com',
+  'api.together.xyz',
+  'api.fireworks.ai',
+  'generativelanguage.googleapis.com',
+]);
+
+export function isAllowedNvidiaBaseHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/\.$/, '');
+  if (DEFAULT_ALLOWED_NVIDIA_HOSTS.has(lower)) return true;
+  const extra = (process.env.ALLOWED_NVIDIA_BASE_HOSTS || '')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  return extra.includes(lower);
+}
+
+export async function validateNvidiaBaseUrl(rawBaseUrl: string): Promise<string> {
+  const normalized = rawBaseUrl.trim().replace(/\/+$/, '');
+  const parsed = await assertSafeExternalUrl(normalized, {
+    allowHttp: false,
+    hostValidator: isAllowedNvidiaBaseHost,
+  });
+  return parsed.toString().replace(/\/+$/, '');
+}
+
+const MAX_CATALOG_CACHE_ENTRIES = 50;
+const CATALOG_CACHE_TTL_MS = 10 * 60_000;
+const cachedLiveModelsByBaseUrl = new Map<string, { fetchedAt: number; ids: string[] }>();
+
+export function clearLiveCatalogCache(): void {
+  cachedLiveModelsByBaseUrl.clear();
+}
+
+export function getLiveCatalogCacheEntry(baseUrl: string): { fetchedAt: number; ids: string[] } | undefined {
+  return cachedLiveModelsByBaseUrl.get(baseUrl.trim().replace(/\/+$/, ''));
+}
+
+export function setLiveCatalogCacheEntry(baseUrl: string, ids: string[], fetchedAt = Date.now()): void {
+  const key = baseUrl.trim().replace(/\/+$/, '');
+  if (cachedLiveModelsByBaseUrl.has(key)) {
+    cachedLiveModelsByBaseUrl.delete(key);
+  }
+  while (cachedLiveModelsByBaseUrl.size >= MAX_CATALOG_CACHE_ENTRIES) {
+    const oldest = cachedLiveModelsByBaseUrl.keys().next().value;
+    if (oldest === undefined) break;
+    cachedLiveModelsByBaseUrl.delete(oldest);
+  }
+  cachedLiveModelsByBaseUrl.set(key, { fetchedAt, ids });
+}
 
 async function fetchLiveCatalogFallbacks(baseUrl: string, apiKey: string, role: NvidiaRole): Promise<ModelCandidate[]> {
-  if (cachedLiveModels && Date.now() - cachedLiveModels.fetchedAt < 10 * 60_000) {
-    return rankCatalogModels(cachedLiveModels.ids, role);
+  const normalizedBase = baseUrl.trim().replace(/\/+$/, '');
+  const cached = cachedLiveModelsByBaseUrl.get(normalizedBase);
+  if (cached && Date.now() - cached.fetchedAt < CATALOG_CACHE_TTL_MS) {
+    return rankCatalogModels(cached.ids, role);
   }
   try {
-    const res = await fetch(`${baseUrl}/models`, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.timeout(3500),
-    });
+    const res = await fetchSafeExternal(
+      `${normalizedBase}/models`,
+      {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(3500),
+      },
+      {
+        allowHttp: false,
+        maxRedirects: 0,
+        hostValidator: isAllowedNvidiaBaseHost,
+      }
+    );
     if (!res.ok) return [];
     const data = (await res.json()) as { data?: Array<{ id?: string; model_type?: string }> };
     const ids = (data.data ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
-    cachedLiveModels = { fetchedAt: Date.now(), ids };
+    setLiveCatalogCacheEntry(normalizedBase, ids);
     return rankCatalogModels(ids, role);
   } catch {
     return [];
@@ -233,23 +295,30 @@ async function singleCompletionAttempt(params: {
   extraBody?: Record<string, unknown>;
   timeoutMs: number;
 }): Promise<Response> {
-  return fetch(`${params.baseUrl}/chat/completions`, {
-    method: 'POST',
-    redirect: 'manual',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${params.apiKey}`,
+  return fetchSafeExternal(
+    `${params.baseUrl}/chat/completions`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.apiKey}`,
+      },
+      signal: AbortSignal.timeout(params.timeoutMs),
+      body: JSON.stringify({
+        model: params.model,
+        messages: params.messages,
+        temperature: params.temperature,
+        max_tokens: params.maxTokens,
+        ...(params.useJsonMode ? { response_format: { type: 'json_object' } } : {}),
+        ...(params.extraBody ?? {}),
+      }),
     },
-    signal: AbortSignal.timeout(params.timeoutMs),
-    body: JSON.stringify({
-      model: params.model,
-      messages: params.messages,
-      temperature: params.temperature,
-      max_tokens: params.maxTokens,
-      ...(params.useJsonMode ? { response_format: { type: 'json_object' } } : {}),
-      ...(params.extraBody ?? {}),
-    }),
-  });
+    {
+      allowHttp: false,
+      maxRedirects: 0,
+      hostValidator: isAllowedNvidiaBaseHost,
+    }
+  );
 }
 
 export async function callNvidiaChat(options: {
@@ -261,10 +330,9 @@ export async function callNvidiaChat(options: {
   timeoutMs?: number;
   ctx?: NvidiaRequestContext;
 }): Promise<{ content: string; modelUsed: string; usedByok: boolean }> {
-  const { apiKey, baseUrl, usedByok } = resolveNvidiaCredentials(options.ctx);
-  if (baseUrl !== DEFAULT_NVIDIA_BASE_URL) {
-    await assertSafeExternalUrl(baseUrl, { allowHttp: false });
-  }
+  const { apiKey, baseUrl: rawBaseUrl, usedByok } = resolveNvidiaCredentials(options.ctx);
+  const baseUrl =
+    rawBaseUrl !== DEFAULT_NVIDIA_BASE_URL ? await validateNvidiaBaseUrl(rawBaseUrl) : DEFAULT_NVIDIA_BASE_URL;
 
   const baseCandidates = [...MODEL_PRIORITY[options.role]];
   const totalDeadlineMs = options.timeoutMs ?? (options.role === 'tutor_fast' ? 14_000 : 48_000);

@@ -161,23 +161,38 @@ export default function App() {
     }
   };
 
+  const workspacePersistRef = useRef({ boards, scratchpads, courses, roadmap });
+  workspacePersistRef.current = { boards, scratchpads, courses, roadmap };
+  const scratchpadCloudTimerRef = useRef<Record<string, number>>({});
+
   useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify({ boards, scratchpads, courses, roadmap }));
-    } catch {
-      // Ignore quota errors
-    }
+    const flush = () => {
+      try {
+        localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(workspacePersistRef.current));
+      } catch {
+        // Ignore quota errors
+      }
+    };
+    const timer = window.setTimeout(flush, 500);
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('beforeunload', flush);
+    };
   }, [boards, scratchpads, courses, roadmap]);
 
   useEffect(() => {
-    if (!mcpToken) return;
-    void apiPostJson(
-      '/api/mcp/sync',
-      { courses, roadmap, activeLesson },
-      byok,
-      { Authorization: `Bearer ${mcpToken}` }
-    ).catch(() => {});
-  }, [courses, roadmap, activeLesson, byok, mcpToken]);
+    if (!mcpToken || (courses.length === 0 && !roadmap)) return;
+    const timer = window.setTimeout(() => {
+      void apiPostJson(
+        '/api/mcp/sync',
+        { courses, roadmap },
+        byok,
+        { Authorization: `Bearer ${mcpToken}` }
+      ).catch(() => {});
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [courses, roadmap, byok, mcpToken]);
 
   const verifyServerAuthSession = useCallback(async () => {
     try {
@@ -304,7 +319,14 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
     setScratchpads((prev) => ({ ...prev, [lessonId]: nextPad }));
-    if (user) void saveScratchpadToCloud(user, nextPad).catch(() => {});
+    if (user) {
+      const existingTimer = scratchpadCloudTimerRef.current[lessonId];
+      if (existingTimer) window.clearTimeout(existingTimer);
+      scratchpadCloudTimerRef.current[lessonId] = window.setTimeout(() => {
+        delete scratchpadCloudTimerRef.current[lessonId];
+        void saveScratchpadToCloud(user, nextPad).catch(() => {});
+      }, 1200);
+    }
   };
 
   const handleStartLesson = async (payload: {
@@ -427,6 +449,15 @@ export default function App() {
 
   return (
     <div className={`min-h-screen flex flex-col ${isEditorialView ? 'nw-shell' : ''}`}>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[var(--accent-gold)] focus:text-[#070B14] focus:font-bold focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {latestReaction ? `${latestReaction.mood}: ${latestReaction.message}` : ''}
+      </div>
       {!isFullScreenBoard && <AnimatedCursor />}
       {view === 'home' && <SpaceBackdrop theme={theme} />}
 
@@ -468,6 +499,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   data-testid={`nav-${item.id}`}
+                  aria-current={isActive ? 'page' : undefined}
                   onClick={() => {
                     if (item.id === 'board') {
                       navigate(activeLesson ? 'board' : 'home');
@@ -517,23 +549,43 @@ export default function App() {
           className="md:hidden flex items-center gap-4 px-4 pb-2.5 overflow-x-auto text-xs font-semibold text-[var(--text-muted)]"
           aria-label="Mobile navigation"
         >
-          <button type="button" onClick={() => navigate(activeLesson ? 'board' : 'home')} className="whitespace-nowrap shrink-0">
+          <button
+            type="button"
+            aria-current={view === 'home' || view === 'board' ? 'page' : undefined}
+            onClick={() => navigate(activeLesson ? 'board' : 'home')}
+            className="whitespace-nowrap shrink-0"
+          >
             Whiteboard
           </button>
-          <button type="button" onClick={() => navigate('roadmaps')} className="whitespace-nowrap shrink-0">
+          <button
+            type="button"
+            aria-current={view === 'roadmaps' ? 'page' : undefined}
+            onClick={() => navigate('roadmaps')}
+            className="whitespace-nowrap shrink-0"
+          >
             Roadmaps
           </button>
-          <button type="button" onClick={() => navigate('college')} className="whitespace-nowrap shrink-0">
+          <button
+            type="button"
+            aria-current={view === 'college' ? 'page' : undefined}
+            onClick={() => navigate('college')}
+            className="whitespace-nowrap shrink-0"
+          >
             College MCP
           </button>
-          <button type="button" onClick={() => navigate('vscode')} className="whitespace-nowrap shrink-0">
+          <button
+            type="button"
+            aria-current={view === 'vscode' ? 'page' : undefined}
+            onClick={() => navigate('vscode')}
+            className="whitespace-nowrap shrink-0"
+          >
             VS Code
           </button>
         </nav>
       </header>
       )}
 
-      <main className="flex-1">
+      <main id="main-content" tabIndex={-1} className="flex-1">
         {showWhiteboardReadyCard && (
           <PreppingScreen
             variant="whiteboard"

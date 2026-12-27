@@ -32,6 +32,7 @@ export function AnimatedCursor() {
     if (!enabled) return;
 
     let rafId = 0;
+    let isRunning = false;
 
     const updateHoverTarget = (el: Element | null) => {
       const orbTarget = el?.closest('[data-cursor="orb"]');
@@ -50,38 +51,34 @@ export function AnimatedCursor() {
       }
     };
 
-    const handlePointerMove = (e: PointerEvent) => {
-      targetPos.current.x = e.clientX;
-      targetPos.current.y = e.clientY;
-      if (!visibleRef.current) {
-        ringPos.current.x = e.clientX;
-        ringPos.current.y = e.clientY;
-        visibleRef.current = true;
-        setVisible(true);
+    const stopLoop = () => {
+      if (isRunning) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+        isRunning = false;
       }
-      updateHoverTarget(e.target instanceof Element ? e.target : null);
-    };
-
-    const refreshTargetUnderPointer = () => {
-      if (!visibleRef.current) return;
-      const el = document.elementFromPoint(targetPos.current.x, targetPos.current.y);
-      updateHoverTarget(el);
-    };
-
-    const handlePointerLeave = () => {
-      visibleRef.current = false;
-      setVisible(false);
-    };
-
-    const handlePointerDown = () => setPressed(true);
-    const handlePointerUp = () => {
-      setPressed(false);
-      window.setTimeout(refreshTargetUnderPointer, 60);
     };
 
     const tick = () => {
-      ringPos.current.x += (targetPos.current.x - ringPos.current.x) * 0.2;
-      ringPos.current.y += (targetPos.current.y - ringPos.current.y) * 0.2;
+      const dx = targetPos.current.x - ringPos.current.x;
+      const dy = targetPos.current.y - ringPos.current.y;
+
+      if (Math.abs(dx) < 0.25 && Math.abs(dy) < 0.25) {
+        ringPos.current.x = targetPos.current.x;
+        ringPos.current.y = targetPos.current.y;
+        if (ringRef.current) {
+          ringRef.current.style.transform = `translate3d(${ringPos.current.x}px, ${ringPos.current.y}px, 0)`;
+        }
+        if (dotRef.current) {
+          dotRef.current.style.transform = `translate3d(${targetPos.current.x}px, ${targetPos.current.y}px, 0)`;
+        }
+        rafId = 0;
+        isRunning = false;
+        return;
+      }
+
+      ringPos.current.x += dx * 0.2;
+      ringPos.current.y += dy * 0.2;
 
       if (ringRef.current) {
         ringRef.current.style.transform = `translate3d(${ringPos.current.x}px, ${ringPos.current.y}px, 0)`;
@@ -92,20 +89,52 @@ export function AnimatedCursor() {
       rafId = window.requestAnimationFrame(tick);
     };
 
+    const startLoop = () => {
+      if (!isRunning) {
+        isRunning = true;
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      targetPos.current.x = e.clientX;
+      targetPos.current.y = e.clientY;
+      if (!visibleRef.current) {
+        ringPos.current.x = e.clientX;
+        ringPos.current.y = e.clientY;
+        visibleRef.current = true;
+        setVisible(true);
+      }
+      if (dotRef.current) {
+        dotRef.current.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`;
+      }
+      updateHoverTarget(e.target instanceof Element ? e.target : null);
+      startLoop();
+    };
+
+    const handlePointerLeave = () => {
+      visibleRef.current = false;
+      setVisible(false);
+      stopLoop();
+    };
+
+    const handlePointerDown = () => setPressed(true);
+    const handlePointerUp = (e: PointerEvent) => {
+      setPressed(false);
+      updateHoverTarget(e.target instanceof Element ? e.target : null);
+    };
+
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     document.addEventListener('pointerleave', handlePointerLeave);
     window.addEventListener('pointerdown', handlePointerDown);
     window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('scroll', refreshTargetUnderPointer, { passive: true });
-    rafId = window.requestAnimationFrame(tick);
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      stopLoop();
       window.removeEventListener('pointermove', handlePointerMove);
       document.removeEventListener('pointerleave', handlePointerLeave);
       window.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('scroll', refreshTargetUnderPointer);
     };
   }, [enabled]);
 

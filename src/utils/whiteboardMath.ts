@@ -720,8 +720,15 @@ export function toSafeHttpUrl(rawUrl?: string): string {
 }
 
 export function sanitizeRelativeFilePath(rawPath: string): string {
-  const clean = rawPath.replace(/\\/g, '/').replace(/^\/+/, '').trim();
-  const segments = clean.split('/').filter((s) => s.length > 0 && s !== '.' && s !== '..');
+  const clean = rawPath
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .trim();
+  const segments = clean
+    .split('/')
+    .map((s) => s.replace(/[?#%]/g, '').trim())
+    .filter((s) => s.length > 0 && s !== '.' && s !== '..');
   return segments.length > 0 ? segments.join('/') : 'file.txt';
 }
 

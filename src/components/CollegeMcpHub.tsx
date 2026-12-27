@@ -475,10 +475,11 @@ export function CollegeMcpHub({
               <input
                 ref={copilotInputRef}
                 type="text"
+                aria-label="Ask anything about your syllabi"
                 value={copilotInput}
                 onChange={(e) => setCopilotInput(e.target.value)}
                 placeholder="Ask anything about your syllabi"
-                className="w-full bg-transparent text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none"
+                className="w-full bg-transparent text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] rounded-md"
               />
               <div className="flex items-center justify-between text-[11px] text-[var(--nw-editorial-muted)]">
                 <span className="inline-flex items-center gap-1.5">
@@ -642,10 +643,11 @@ export function CollegeMcpHub({
                         <Search className="w-4 h-4 text-[var(--nw-editorial-muted)] absolute left-3 top-2.5" />
                         <input
                           type="text"
+                          aria-label="Subject or course to research"
                           value={topicQuery}
                           onChange={(e) => setTopicQuery(e.target.value)}
                           placeholder="Enter any subject or course (e.g. Operating Systems Virtual Memory)"
-                          className="w-full pl-9 pr-3.5 py-2 rounded-lg nw-matte-box text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none"
+                          className="w-full pl-9 pr-3.5 py-2 rounded-lg nw-matte-box text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)]"
                         />
                       </div>
                       <button
@@ -704,10 +706,11 @@ export function CollegeMcpHub({
                       <Link2 className="w-4 h-4 text-[var(--nw-editorial-muted)] absolute left-3 top-2.5" />
                       <input
                         type="url"
+                        aria-label="Course syllabus URL"
                         value={courseUrl}
                         onChange={(e) => setCourseUrl(e.target.value)}
                         placeholder="https://ocw.mit.edu/... or public syllabus link"
-                        className="w-full pl-9 pr-3.5 py-2 rounded-lg nw-matte-box text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none"
+                        className="w-full pl-9 pr-3.5 py-2 rounded-lg nw-matte-box text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)]"
                       />
                     </div>
                     <button
@@ -739,17 +742,19 @@ export function CollegeMcpHub({
                   <form onSubmit={handleImportIcs} className="space-y-3">
                     <input
                       type="url"
+                      aria-label="Public ICS calendar URL"
                       value={icsUrl}
                       onChange={(e) => setIcsUrl(e.target.value)}
                       placeholder="Optional public .ics calendar URL"
-                      className="w-full px-3.5 py-2 rounded-lg nw-matte-box text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none"
+                      className="w-full px-3.5 py-2 rounded-lg nw-matte-box text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)]"
                     />
                     <textarea
                       rows={3}
+                      aria-label="Raw ICS calendar text"
                       value={icsText}
                       onChange={(e) => setIcsText(e.target.value)}
                       placeholder="Or paste raw BEGIN:VEVENT ... END:VEVENT calendar block"
-                      className="w-full px-3.5 py-2 rounded-lg nw-matte-box text-xs font-mono-tabular text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none"
+                      className="w-full px-3.5 py-2 rounded-lg nw-matte-box text-xs font-mono-tabular text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)]"
                     />
                     <button
                       type="submit"
@@ -765,17 +770,19 @@ export function CollegeMcpHub({
                   <form onSubmit={handleConnectMoodle} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <input
                       type="url"
+                      aria-label="Moodle LMS base URL"
                       value={moodleUrl}
                       onChange={(e) => setMoodleUrl(e.target.value)}
                       placeholder="https://lms.youruniversity.edu"
-                      className="px-3.5 py-2 rounded-lg nw-matte-box text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none"
+                      className="px-3.5 py-2 rounded-lg nw-matte-box text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)]"
                     />
                     <input
                       type="password"
+                      aria-label="Moodle REST wstoken"
                       value={moodleToken}
                       onChange={(e) => setMoodleToken(e.target.value)}
                       placeholder="Moodle REST wstoken"
-                      className="px-3.5 py-2 rounded-lg nw-matte-box text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none"
+                      className="px-3.5 py-2 rounded-lg nw-matte-box text-xs sm:text-sm text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)]"
                     />
                     <button
                       type="submit"
@@ -946,7 +953,11 @@ export function CollegeMcpHub({
                   </button>
                 </div>
                 <div className="lg:col-span-7">
-                  <pre className="rounded-xl bg-[var(--nw-code-bg)] border border-[var(--nw-hairline)] text-[#E5E0D8] p-4 text-xs font-mono-tabular overflow-x-auto max-h-[260px]">
+                  <pre
+                    tabIndex={0}
+                    aria-label="MCP tool JSON-RPC response"
+                    className="rounded-xl bg-[var(--nw-code-bg)] border border-[var(--nw-hairline)] text-[#E5E0D8] p-4 text-xs font-mono-tabular overflow-x-auto max-h-[260px]"
+                  >
                     {toolOutput || '// Click "Run MCP Tool" to inspect the live JSON-RPC 2.0 response'}
                   </pre>
                 </div>
