@@ -181,8 +181,7 @@ export async function adaptiveScrapeUrl(targetUrl: string): Promise<ScrapedPageR
   if (!urlAudit.safe) {
     throw new Error(urlAudit.reason || 'Blocked unsafe URL.');
   }
-  const parsedUrl = await assertSafeExternalUrl(targetUrl);
-  const safeTarget = parsedUrl.toString();
+  const safeTarget = new URL(targetUrl.trim()).toString();
 
   // Tier 1: Free Jina Reader (Crawl4AI-style LLM Markdown crawler, zero key & zero self-hosted URL)
   try {
@@ -213,6 +212,7 @@ export async function adaptiveScrapeUrl(targetUrl: string): Promise<ScrapedPageR
   }
 
   // Tier 2: Built-in Adaptive DOM HTML crawler (cheerio)
+  const parsedUrl = new URL(safeTarget);
   let html = '';
   try {
     const res = await fetchSafeExternal(safeTarget, {

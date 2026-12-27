@@ -302,6 +302,7 @@ export function HeroComposer({
                       <button
                         key={opt.id}
                         type="button"
+                        aria-pressed={active}
                         data-testid={`depth-option-${opt.id}`}
                         onClick={() => setLectureDepth(opt.id)}
                         className={`px-2.5 py-1 rounded-lg font-semibold transition-all cursor-pointer ${
@@ -319,6 +320,7 @@ export function HeroComposer({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    aria-pressed={autoLaunch}
                     data-testid="toggle-autolaunch-btn"
                     onClick={() => setAutoLaunch((v) => !v)}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold transition-all cursor-pointer ${
@@ -327,7 +329,7 @@ export function HeroComposer({
                         : 'space-pill-btn text-[var(--text-muted)] hover:text-[var(--text-ink)]'
                     }`}
                   >
-                    <Play className="w-3 h-3" />
+                    <Play className="w-3 h-3" aria-hidden="true" />
                     {autoLaunch ? 'Auto-Start Live (<15s)' : 'Show Size Card First'}
                   </button>
 
@@ -335,7 +337,7 @@ export function HeroComposer({
                     value={language}
                     onChange={(e) => setLanguage(e.target.value)}
                     aria-label="Lecture language"
-                    className="space-input rounded-lg px-2 py-1 text-xs focus:outline-none cursor-pointer"
+                    className="space-input rounded-lg px-2 py-1 text-xs cursor-pointer"
                   >
                     {LANGUAGES.map((lang) => (
                       <option key={lang} value={lang}>

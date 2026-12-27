@@ -385,16 +385,82 @@ export async function auditTextWithGoldfish(
   return { safe: true, auditedBy: 'egm-goldfish-rules', checksRun };
 }
 
+const RISKY_ENV_ALLOWLIST = new Set(['.env.example', '.env.sample', '.env.template']);
+const RISKY_LIFECYCLE_SCRIPTS = [
+  'preinstall',
+  'install',
+  'postinstall',
+  'prepare',
+  'prepublish',
+  'prepublishonly',
+  'postpublish',
+];
+
+function isRestrictedScaffoldPath(safePath: string): boolean {
+  const lower = safePath.toLowerCase();
+  const segments = lower.split('/');
+  const baseName = segments[segments.length - 1] || '';
+
+  if (
+    segments.includes('.git') ||
+    segments.includes('.github') ||
+    segments.includes('.vscode') ||
+    segments.includes('.husky') ||
+    baseName === '.npmrc' ||
+    baseName.startsWith('.yarnrc') ||
+    lower.endsWith('.exe') ||
+    lower.endsWith('.sh') ||
+    lower.endsWith('.bat') ||
+    lower.endsWith('.cmd') ||
+    lower.endsWith('.ps1')
+  ) {
+    return true;
+  }
+
+  if ((baseName === '.env' || baseName.startsWith('.env.')) && !RISKY_ENV_ALLOWLIST.has(baseName)) {
+    return true;
+  }
+
+  return false;
+}
+
+function hasRiskyPackageLifecycleScript(content: string): string | null {
+  try {
+    const parsed = JSON.parse(content) as { scripts?: Record<string, unknown> };
+    if (!parsed || typeof parsed !== 'object' || !parsed.scripts || typeof parsed.scripts !== 'object') {
+      return null;
+    }
+    for (const [scriptName, scriptVal] of Object.entries(parsed.scripts)) {
+      if (!RISKY_LIFECYCLE_SCRIPTS.includes(scriptName.toLowerCase())) continue;
+      if (typeof scriptVal === 'string' && scriptVal.trim().length > 0) {
+        return scriptName;
+      }
+    }
+  } catch {
+    // Non-JSON package.json will be caught or ignored safely
+  }
+  return null;
+}
+
 /**
  * Validates generated or user-exported scaffold files against EGM Hard Prohibitions:
- * - No path traversal or hidden .git/hooks/.github/workflows overwrites
+ * - Audits ALL files (no truncation bypass)
+ * - No path traversal or hidden .git/.github/.vscode/.env overwrites
+ * - No risky package.json install/prepare lifecycle scripts
  * - No embedded hardcoded private API keys or shell downloaders
  */
 export function auditScaffoldFilesWithGoldfish(
   files: Array<{ path?: string; content?: string }>
 ): EgmAuditResult {
-  const checksRun = ['repo-path-confinement', 'workflow-overwrite-guard', 'secret-redaction-scan', 'rce-payload-scan'];
-  for (const f of files.slice(0, 25)) {
+  const checksRun = [
+    'repo-path-confinement',
+    'workflow-overwrite-guard',
+    'ide-ci-config-guard',
+    'package-lifecycle-script-guard',
+    'secret-redaction-scan',
+    'rce-payload-scan',
+  ];
+  for (const f of files) {
     const rawPath = String(f.path ?? '').trim();
     let safePath = '';
     try {
@@ -409,18 +475,30 @@ export function auditScaffoldFilesWithGoldfish(
       };
     }
 
-    const lower = safePath.toLowerCase();
-    if (lower.startsWith('.git/') || lower.includes('.github/workflows/') || lower.endsWith('.exe') || lower.endsWith('.sh')) {
+    if (isRestrictedScaffoldPath(safePath)) {
       return {
         safe: false,
         category: 'path_traversal',
-        reason: `Blocked write to restricted repository path "${safePath}".`,
+        reason: `Blocked write to restricted repository or CI/IDE config path "${safePath}".`,
         auditedBy: 'egm-goldfish-rules',
         checksRun,
       };
     }
 
     const content = String(f.content ?? '');
+    if (safePath.toLowerCase().endsWith('package.json')) {
+      const riskyScript = hasRiskyPackageLifecycleScript(content);
+      if (riskyScript) {
+        return {
+          safe: false,
+          category: 'xss_sqli_payload',
+          reason: `Blocked risky package.json lifecycle script "${riskyScript}" inside "${safePath}".`,
+          auditedBy: 'egm-goldfish-rules',
+          checksRun,
+        };
+      }
+    }
+
     for (const leak of SECRET_LEAK_PATTERNS) {
       if (leak.re.test(content)) {
         return {

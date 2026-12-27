@@ -41,6 +41,7 @@ html[data-theme='dark'] {
   --accent-coral: #ff8fa3;
   --accent-emerald: #6ee7b7;
   --accent-amber: #ffd166;
+  --focus-ring: #ffca5c;
   --hairline: rgba(255, 236, 210, 0.16);
   --hover-row: rgba(255, 255, 255, 0.08);
 
@@ -73,11 +74,11 @@ html[data-theme='light'] {
   --nw-elevated: #faeedc;
   --nw-border: rgba(140, 102, 68, 0.22);
   --nw-ink: #2c2119;
-  --nw-muted: #6f5b4b;
-  --nw-amber: #ea8c15;
+  --nw-muted: #5a493c;
+  --nw-amber: #b45309;
 
   --text-ink: #2c2119;
-  --text-muted: #665447;
+  --text-muted: #57463a;
   --text-on-code: #ede9fe;
   --border-subtle: rgba(140, 102, 68, 0.2);
   --border-strong: rgba(140, 102, 68, 0.34);
@@ -94,10 +95,11 @@ html[data-theme='light'] {
   --sheer-border: rgba(255, 255, 255, 0.72);
 
   --accent-gold: #ffbe3b;
-  --accent-cobalt: #0284c7;
-  --accent-coral: #e11d48;
-  --accent-emerald: #059669;
-  --accent-amber: #d97706;
+  --accent-cobalt: #0369a1;
+  --accent-coral: #be123c;
+  --accent-emerald: #047857;
+  --accent-amber: #b45309;
+  --focus-ring: #1d4ed8;
   --hairline: rgba(140, 102, 68, 0.16);
   --hover-row: rgba(217, 119, 6, 0.08);
 
@@ -287,13 +289,19 @@ html[data-theme='light'] {
   --nw-hairline: #E5DDD0;
   --nw-hairline-strong: #CFC4B2;
   --nw-editorial-ink: #1F1B16;
-  --nw-editorial-muted: #6B6156;
+  --nw-editorial-muted: #574E44;
   --nw-dock-bg: #FFFDF9;
   --nw-dock-border: #DDD3C2;
   --nw-pill-active-bg: #1F1B16;
   --nw-pill-active-ink: #FFFDF9;
-  --nw-accent: #D97706;
+  --nw-accent: #B45309;
   --nw-code-bg: #1E1B18;
+}
+
+/* Global accessible keyboard focus indicator (WCAG 2.4.7 / 2.4.11) */
+:where(a, button, input, select, textarea, summary, [tabindex], [role="button"], [role="tab"]):focus-visible {
+  outline: 2px solid var(--focus-ring, #ffca5c);
+  outline-offset: 2px;
 }
 
 .nw-shell {

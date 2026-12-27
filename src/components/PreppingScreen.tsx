@@ -183,11 +183,11 @@ export function PreppingScreen({
 
             <div className="relative px-4 py-4 space-y-2.5 min-h-[126px]">
               <div className="flex items-baseline gap-3">
-                <span className="text-[11px] font-medium text-[#94A3B8] w-14 shrink-0">Style</span>
+                <span className="text-[11px] font-medium text-[#475569] w-14 shrink-0">Style</span>
                 <span className="font-pen text-[19px] text-[#1E293B] leading-snug">{modeNote}</span>
               </div>
               <div className="flex items-baseline gap-3 pr-16">
-                <span className="text-[11px] font-medium text-[#94A3B8] w-14 shrink-0">Learning</span>
+                <span className="text-[11px] font-medium text-[#475569] w-14 shrink-0">Learning</span>
                 <span className="font-pen text-[20px] font-bold text-[#0F172A] leading-snug">
                   <span className="board-highlight-swipe">{cleanTopic}</span>
                 </span>
@@ -198,7 +198,7 @@ export function PreppingScreen({
                 data-testid="ready-card-lecture-size"
                 className="pt-2 mt-1 border-t border-dashed border-[#EFEAD7] flex flex-wrap items-center gap-2 pr-14"
               >
-                <span className="text-[11px] font-medium text-[#94A3B8] w-14 shrink-0">Size</span>
+                <span className="text-[11px] font-medium text-[#475569] w-14 shrink-0">Size</span>
                 {isReady ? (
                   <div className="flex flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-1.5">

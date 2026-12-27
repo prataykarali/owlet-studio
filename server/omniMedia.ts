@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { execFile } from 'node:child_process';
-import fs from 'node:fs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -8,6 +8,7 @@ const execFileAsync = promisify(execFile);
 
 const MEDIA_DIR = path.resolve(process.cwd(), 'public/assets/media');
 const FRAMES_ROOT = path.resolve(process.cwd(), 'public/frames');
+const MANIFEST_CACHE_TTL_MS = 60_000;
 
 export interface FramesManifest {
   homeFrames: string[];
@@ -19,21 +20,65 @@ export interface FramesManifest {
   omniConfigured: boolean;
 }
 
-function readWebpDir(subdir: string): string[] {
-  const dir = path.join(FRAMES_ROOT, subdir);
-  if (!fs.existsSync(dir)) return [];
-  return fs
-    .readdirSync(dir)
-    .filter((name) => /^frame_\d+\.webp$/i.test(name))
-    .sort()
-    .map((name) => `/frames/${subdir}/${name}`);
+interface ManifestCacheEntry {
+  homeFrames: string[];
+  roadmapsFrames: string[];
+  collegeFrames: string[];
+  expiresAt: number;
 }
 
-export function getFramesManifest(): FramesManifest {
+let manifestCache: ManifestCacheEntry | null = null;
+let inflightManifestLoad: Promise<ManifestCacheEntry> | null = null;
+
+export function invalidateFramesManifestCache(): void {
+  manifestCache = null;
+  inflightManifestLoad = null;
+}
+
+async function readWebpDirAsync(subdir: string): Promise<string[]> {
+  const dir = path.join(FRAMES_ROOT, subdir);
+  try {
+    const entries = await fs.readdir(dir);
+    return entries
+      .filter((name) => /^frame_\d+\.webp$/i.test(name))
+      .sort()
+      .map((name) => `/frames/${subdir}/${name}`);
+  } catch {
+    return [];
+  }
+}
+
+export async function getFramesManifest(): Promise<FramesManifest> {
+  const now = Date.now();
+  let cached = manifestCache;
+
+  if (!cached || now >= cached.expiresAt) {
+    if (!inflightManifestLoad) {
+      inflightManifestLoad = (async () => {
+        const [homeFrames, roadmapsFrames, collegeFrames] = await Promise.all([
+          readWebpDirAsync('home'),
+          readWebpDirAsync('roadmaps'),
+          readWebpDirAsync('college'),
+        ]);
+        const entry: ManifestCacheEntry = {
+          homeFrames,
+          roadmapsFrames,
+          collegeFrames,
+          expiresAt: Date.now() + MANIFEST_CACHE_TTL_MS,
+        };
+        manifestCache = entry;
+        return entry;
+      })().finally(() => {
+        inflightManifestLoad = null;
+      });
+    }
+    cached = await inflightManifestLoad;
+  }
+
   return {
-    homeFrames: readWebpDir('home'),
-    roadmapsFrames: readWebpDir('roadmaps'),
-    collegeFrames: readWebpDir('college'),
+    homeFrames: cached.homeFrames,
+    roadmapsFrames: cached.roadmapsFrames,
+    collegeFrames: cached.collegeFrames,
     heroVideoUrl: '/assets/media/hero-pixar.mp4',
     roadmapsVideoUrl: '/assets/media/roadmaps-pixar.mp4',
     collegeVideoUrl: '/assets/media/college-pixar.mp4',
@@ -50,10 +95,10 @@ export async function extractVideoBufferToFrames(
   const safeSlug = targetSlug.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40) || 'omni_clip';
   const clipDir = path.join(MEDIA_DIR, 'custom', safeSlug);
   const framesDir = path.join(clipDir, 'frames');
-  fs.mkdirSync(framesDir, { recursive: true });
+  await fs.mkdir(framesDir, { recursive: true });
 
   const videoPath = path.join(clipDir, 'clip.mp4');
-  fs.writeFileSync(videoPath, videoBuffer);
+  await fs.writeFile(videoPath, videoBuffer);
 
   await execFileAsync(
     'ffmpeg',
@@ -78,11 +123,13 @@ export async function extractVideoBufferToFrames(
     { timeout: 60_000 }
   );
 
-  const frames = fs
-    .readdirSync(framesDir)
+  const entries = await fs.readdir(framesDir);
+  const frames = entries
     .filter((name) => /^frame_\d+\.webp$/i.test(name))
     .sort()
     .map((name) => `/assets/media/custom/${safeSlug}/frames/${name}`);
+
+  invalidateFramesManifestCache();
 
   return {
     videoUrl: `/assets/media/custom/${safeSlug}/clip.mp4`,
@@ -102,7 +149,7 @@ export async function generateOmniVideoAndFrames(params: {
 }> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    const manifest = getFramesManifest();
+    const manifest = await getFramesManifest();
     return {
       ok: false,
       reason: 'GEMINI_API_KEY is not configured in server environment; using bundled Pixar WebP sequence.',

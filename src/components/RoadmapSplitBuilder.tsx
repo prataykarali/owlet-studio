@@ -420,10 +420,11 @@ export function RoadmapSplitBuilder({
                       <div className="flex items-center gap-2 pt-1">
                         <input
                           type="text"
+                          aria-label="Custom preference answer"
                           value={customAnswer}
                           onChange={(e) => setCustomAnswer(e.target.value)}
                           placeholder="Custom preference..."
-                          className="flex-1 px-3 py-1.5 rounded-lg bg-[var(--nw-canvas-bg)] border border-[var(--nw-hairline)] text-xs text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none"
+                          className="flex-1 px-3 py-1.5 rounded-lg bg-[var(--nw-canvas-bg)] border border-[var(--nw-hairline)] text-xs text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)]"
                         />
                         {customAnswer.trim() && (
                           <button
@@ -502,11 +503,12 @@ export function RoadmapSplitBuilder({
               </button>
               <input
                 type="text"
+                aria-label="Ask roadmap architect a question"
                 disabled={isGeneratingPlan}
                 value={messageInput}
                 onChange={(e) => setMessageInput(e.target.value)}
                 placeholder="Ask anything"
-                className="flex-1 bg-transparent text-xs text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] focus:outline-none"
+                className="flex-1 bg-transparent text-xs text-[var(--nw-editorial-ink)] placeholder:text-[var(--nw-editorial-muted)] rounded-md"
               />
               <button
                 type="submit"

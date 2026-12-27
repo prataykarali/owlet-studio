@@ -4,6 +4,7 @@ import { sliceLinesByProgress, wrapBoardText } from '../utils/whiteboardMath';
 
 interface BoardPrimitiveRendererProps {
   prim: BoardPrimitive & { isCurrentStep?: boolean };
+  isCurrentStep?: boolean;
   writeProgress?: number;
   isSelected?: boolean;
   onSelect?: (prim: BoardPrimitive) => void;
@@ -342,8 +343,9 @@ export function getLivePenPosition(prim: BoardPrimitive, writeProgress: number):
   };
 }
 
-export function BoardPrimitiveRenderer({
+export const BoardPrimitiveRenderer = React.memo(function BoardPrimitiveRenderer({
   prim,
+  isCurrentStep,
   writeProgress = 1,
   isSelected = false,
   onSelect,
@@ -351,7 +353,8 @@ export function BoardPrimitiveRenderer({
   const stroke = prim.color || '#181C32';
   const sw = prim.strokeWidth || 2.5;
   const wp = Math.max(0.02, Math.min(1, writeProgress));
-  const opacity = (prim.isCurrentStep === false ? 0.94 : 1) * (wp < 0.15 ? 0.35 + wp * 4.3 : 1);
+  const resolvedCurrentStep = isCurrentStep ?? prim.isCurrentStep;
+  const opacity = (resolvedCurrentStep === false ? 0.94 : 1) * (wp < 0.15 ? 0.35 + wp * 4.3 : 1);
   const clickable = Boolean(
     onSelect && prim.type !== 'arrow' && prim.type !== 'line' && prim.type !== 'axes' && prim.type !== 'curve'
   );
@@ -363,10 +366,22 @@ export function BoardPrimitiveRenderer({
       }
     : undefined;
 
+  const handleKeyDown = clickable
+    ? (e: React.KeyboardEvent<SVGGElement>) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          onSelect?.(prim);
+        }
+      }
+    : undefined;
+
   const selRect = isSelected ? getPrimitiveBounds(prim) : null;
   const wrapInteractive = (content: React.ReactNode) => (
     <g
       onClick={handleClick}
+      onKeyDown={handleKeyDown}
+      tabIndex={clickable ? 0 : undefined}
       className={clickable ? 'cursor-pointer' : undefined}
       role={clickable ? 'button' : undefined}
       aria-label={clickable ? `Select board note: ${prim.label || prim.type}` : undefined}
@@ -380,7 +395,7 @@ export function BoardPrimitiveRenderer({
           height={selRect.h}
           rx={18}
           fill="rgba(59, 130, 246, 0.035)"
-          stroke="#94A3B8"
+          stroke="#64748B"
           strokeWidth={2.2}
           strokeDasharray="7 6"
           pointerEvents="none"
@@ -1371,4 +1386,4 @@ export function BoardPrimitiveRenderer({
       );
     }
   }
-}
+});

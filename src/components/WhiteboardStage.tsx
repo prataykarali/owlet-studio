@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import type { BoardAnnotation, BoardPrimitive, ByokKeys, MascotTone, QuizQuestion, WhiteboardLesson } from '../shared/types';
 import { apiPostJson, ClientApiError } from '../lib/apiClient';
+import { getCurrentIdToken } from '../lib/firebase';
 import {
   BOARD_HEIGHT,
   BOARD_WIDTH,
@@ -54,6 +55,81 @@ interface WhiteboardStageProps {
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 const SPEED_OPTIONS = [1, 1.25, 1.5] as const;
+
+interface WhiteboardStepSvgProps {
+  stepIdx: number;
+  isCurrent: boolean;
+  shownPrimitives: BoardPrimitive[];
+  activeWriteProgress: number;
+  selectedPrimId: string | null;
+  contentHeight: number;
+  penPos: { x: number; y: number } | null;
+  svgRef?: React.RefObject<SVGSVGElement | null>;
+  onSelectNote: (stepIdx: number, prim: BoardPrimitive, contentHeight: number) => void;
+}
+
+const WhiteboardStepSvg = React.memo(function WhiteboardStepSvg({
+  stepIdx,
+  isCurrent,
+  shownPrimitives,
+  activeWriteProgress,
+  selectedPrimId,
+  contentHeight,
+  penPos,
+  svgRef,
+  onSelectNote,
+}: WhiteboardStepSvgProps) {
+  const handleSelect = useCallback(
+    (clickedPrim: BoardPrimitive) => {
+      onSelectNote(stepIdx, clickedPrim, contentHeight);
+    },
+    [onSelectNote, stepIdx, contentHeight]
+  );
+
+  return (
+    <svg
+      ref={isCurrent ? svgRef : undefined}
+      data-testid={isCurrent ? 'whiteboard-svg' : `whiteboard-svg-step-${stepIdx}`}
+      viewBox={`0 0 ${BOARD_WIDTH} ${contentHeight}`}
+      className="w-full h-auto block select-none"
+      preserveAspectRatio="xMidYMin meet"
+    >
+      <defs>
+        <marker id="ah-arrow" markerWidth="11" markerHeight="11" refX="8" refY="4" orient="auto">
+          <polygon points="0 0, 9 4, 0 8" fill="currentColor" />
+        </marker>
+      </defs>
+
+      {shownPrimitives.map((prim, pIdx) => {
+        const isNewest = isCurrent && pIdx === shownPrimitives.length - 1;
+        return (
+          <BoardPrimitiveRenderer
+            key={`${prim.id}_${stepIdx}`}
+            prim={prim}
+            isCurrentStep={isCurrent}
+            writeProgress={isNewest ? activeWriteProgress : 1}
+            isSelected={selectedPrimId === prim.id}
+            onSelect={handleSelect}
+          />
+        );
+      })}
+
+      {penPos && (
+        <g transform={`translate(${penPos.x}, ${penPos.y})`} className="pen-scribble">
+          <path
+            d="M 0 0 L 8 -22 L 24 -38 L 32 -30 L 16 -14 Z"
+            fill="#FFFDF7"
+            stroke="#161B2E"
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <path d="M 0 0 L 4 -10 L 10 -4 Z" fill="#161B2E" />
+          <line x1="18" y1="-32" x2="26" y2="-24" stroke="#FACC15" strokeWidth="4" />
+        </g>
+      )}
+    </svg>
+  );
+});
 
 function getPencilAnchor(p?: BoardPrimitive): { x: number; y: number } | null {
   if (!p) return null;
@@ -134,6 +210,8 @@ export function WhiteboardStage({
   const currentStepArticleRef = useRef<HTMLElement | null>(null);
   const scrollAnchorRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const quizDialogRef = useRef<HTMLDivElement | null>(null);
+  const quizPreviousFocusRef = useRef<HTMLElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ttsBlobCacheRef = useRef<Map<string, Promise<Blob | null>>>(new Map());
   const wrongQuizTimerRef = useRef<number | null>(null);
@@ -215,6 +293,29 @@ export function WhiteboardStage({
     setLectureCompleted(false);
   }, [activeStepIndex, currentStep?.id, replayNonce, stepKey]);
 
+  useEffect(() => {
+    if (activeQuizPopup) {
+      quizPreviousFocusRef.current = document.activeElement as HTMLElement | null;
+      const focusTimer = window.setTimeout(() => {
+        quizDialogRef.current?.focus();
+      }, 20);
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setActiveQuizPopup(null);
+        }
+      };
+      window.addEventListener('keydown', onKeyDown);
+      return () => {
+        window.clearTimeout(focusTimer);
+        window.removeEventListener('keydown', onKeyDown);
+      };
+    } else if (quizPreviousFocusRef.current) {
+      quizPreviousFocusRef.current.focus?.();
+      quizPreviousFocusRef.current = null;
+    }
+  }, [activeQuizPopup?.id]);
+
   // Smooth requestAnimationFrame live handwriting & diagram drawing engine (zero interval thrashing!)
   useEffect(() => {
     if (
@@ -230,6 +331,15 @@ export function WhiteboardStage({
     const prims = currentStep.primitives;
     const total = prims.length;
     if (total === 0) {
+      setActiveWriteProgress(1);
+      return;
+    }
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) {
+      writeLoopRef.current = { stepKey, revealed: total, progress: 1, lastTs: 0 };
+      setRevealedCount(total);
       setActiveWriteProgress(1);
       return;
     }
@@ -319,9 +429,17 @@ export function WhiteboardStage({
       const controller = new AbortController();
       const fetchTimeout = window.setTimeout(() => controller.abort(), 7500);
       try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (byok.nvidiaApiKey?.trim()) {
+          headers['x-user-nvidia-key'] = byok.nvidiaApiKey.trim();
+        }
+        const idToken = await getCurrentIdToken();
+        if (idToken) {
+          headers['x-firebase-id-token'] = idToken;
+        }
         const res = await fetch('/api/tutor/tts', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({ text: cleanText, language: lang }),
           signal: controller.signal,
         });
@@ -345,7 +463,7 @@ export function WhiteboardStage({
 
     ttsBlobCacheRef.current.set(cacheKey, promise);
     return promise;
-  }, []);
+  }, [byok.nvidiaApiKey]);
 
   // Pre-warm audio for upcoming steps (+1, +2) while current step is playing
   useEffect(() => {
@@ -687,13 +805,22 @@ export function WhiteboardStage({
     onUpdateLesson,
   ]);
 
+  // Memoize expensive layout computation per step ONLY when lesson.steps changes (not on 32ms ticks!)
+  const stepLayouts = useMemo(() => {
+    return lesson.steps.map((step) => {
+      const spread = ensureFullBoardSpread(step.primitives);
+      const contentHeight = computeStepBoardHeight(spread);
+      return { spread, contentHeight };
+    });
+  }, [lesson.steps]);
+
   // Continuous accumulated board steps (Steps 0..activeStepIndex stay visible top-to-bottom like a real whiteboard!)
   const visibleSteps = useMemo(() => {
     return lesson.steps.slice(0, activeStepIndex + 1).map((step, idx) => {
-      const spread = ensureFullBoardSpread(step.primitives);
+      const layout = stepLayouts[idx] ?? { spread: step.primitives, contentHeight: BOARD_HEIGHT };
+      const { spread, contentHeight } = layout;
       const isCurrent = idx === activeStepIndex;
       const shownPrimitives = isCurrent ? spread.slice(0, Math.min(spread.length, revealedCount)) : spread;
-      const contentHeight = computeStepBoardHeight(spread);
       const checkpointQuiz = step.checkpointQuizId
         ? (lesson.quiz ?? []).find((q) => q.id === step.checkpointQuizId) ?? null
         : null;
@@ -715,7 +842,7 @@ export function WhiteboardStage({
         showHandwrittenQuizOnBoard,
       };
     });
-  }, [lesson.steps, lesson.quiz, activeStepIndex, revealedCount, activeQuizPopup?.id, triggeredQuizIds]);
+  }, [lesson.steps, stepLayouts, lesson.quiz, activeStepIndex, revealedCount, activeQuizPopup?.id, triggeredQuizIds]);
 
   const submitInterruptQuestion = async (rawQuestion: string) => {
     const q = rawQuestion.trim();
@@ -807,23 +934,24 @@ export function WhiteboardStage({
     await submitInterruptQuestion(interruptInput);
   };
 
-  const handleSelectBoardNote = (stepIdx: number, prim: BoardPrimitive, contentHeight: number) => {
-    if (selectedNote?.stepIdx === stepIdx && selectedNote?.prim.id === prim.id) {
-      setSelectedNote(null);
-      return;
-    }
-    const bounds = getPrimitiveBounds(prim);
-    const centerXPercent = ((bounds.x + bounds.w / 2) / BOARD_WIDTH) * 100;
-    const bottomYPercent = ((bounds.y + bounds.h) / contentHeight) * 100;
-    const snippet = [prim.label, prim.sublabel].filter(Boolean).join(' — ').trim() || 'this diagram';
-    setSelectedNote({
-      stepIdx,
-      prim,
-      label: snippet.slice(0, 120),
-      anchorXPercent: Math.max(18, Math.min(82, centerXPercent)),
-      anchorYPercent: Math.max(8, Math.min(96, bottomYPercent)),
+  const handleSelectBoardNote = useCallback((stepIdx: number, prim: BoardPrimitive, contentHeight: number) => {
+    setSelectedNote((prev) => {
+      if (prev?.stepIdx === stepIdx && prev?.prim.id === prim.id) {
+        return null;
+      }
+      const bounds = getPrimitiveBounds(prim);
+      const centerXPercent = ((bounds.x + bounds.w / 2) / BOARD_WIDTH) * 100;
+      const bottomYPercent = ((bounds.y + bounds.h) / contentHeight) * 100;
+      const snippet = [prim.label, prim.sublabel].filter(Boolean).join(' — ').trim() || 'this diagram';
+      return {
+        stepIdx,
+        prim,
+        label: snippet.slice(0, 120),
+        anchorXPercent: Math.max(18, Math.min(82, centerXPercent)),
+        anchorYPercent: Math.max(8, Math.min(96, bottomYPercent)),
+      };
     });
-  };
+  }, []);
 
   const handleResumeAfterQuery = () => {
     if (!resumeContext) return;
@@ -1106,7 +1234,7 @@ export function WhiteboardStage({
           />
           <Clock className={`w-3.5 h-3.5 ${isLivePlaying && !isWaitingForUser && !lectureCompleted ? 'text-[#16A34A]' : 'text-[#D97706]'}`} />
           <span className="font-mono-tabular text-[#1A1F36] font-semibold">{formatStopwatch(elapsedSeconds)}</span>
-          <span className="text-[#94A3B8]">/ {formatStopwatch(targetTotalSec)}</span>
+          <span className="text-[#475569]">/ {formatStopwatch(targetTotalSec)}</span>
           <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
           <span className="font-semibold text-[#1A1F36]">
             Part {activeStepIndex + 1}/{Math.max(lesson.steps.length, lesson.hasMoreChapters ? targetTotalSteps : lesson.steps.length)}
@@ -1126,29 +1254,37 @@ export function WhiteboardStage({
 
       {/* TOP-RIGHT FLOATING PAPER PILLS: AI Board/Scratchpad | Speed | Sound | Export | Quiz | End Lesson */}
       <div className="fixed top-4 right-4 z-30 flex items-center gap-2">
-        <div className="inline-flex items-center p-1 rounded-full bg-[#F3EFE0]/95 border border-[#E7E1CF] shadow-sm text-xs font-semibold">
+        <div
+          role="tablist"
+          aria-label="Whiteboard surface mode"
+          className="inline-flex items-center p-1 rounded-full bg-[#F3EFE0]/95 border border-[#E7E1CF] shadow-sm text-xs font-semibold"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={boardSurfaceMode === 'ai'}
             onClick={() => setBoardSurfaceMode('ai')}
             className={`px-3.5 py-1.5 rounded-full transition-all whitespace-nowrap ${
               boardSurfaceMode === 'ai'
                 ? 'bg-white text-[#1A1F36] shadow-xs'
-                : 'text-[#64748B] hover:text-[#1A1F36]'
+                : 'text-[#475569] hover:text-[#1A1F36]'
             }`}
           >
             Interactive
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={boardSurfaceMode === 'scratchpad'}
             data-testid="tab-scratchpad"
             onClick={() => setBoardSurfaceMode('scratchpad')}
             className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full transition-all whitespace-nowrap ${
               boardSurfaceMode === 'scratchpad'
                 ? 'bg-white text-[#1A1F36] shadow-xs'
-                : 'text-[#64748B] hover:text-[#1A1F36]'
+                : 'text-[#475569] hover:text-[#1A1F36]'
             }`}
           >
-            <PenTool className="w-3 h-3" />
+            <PenTool className="w-3 h-3" aria-hidden="true" />
             Scratchpad
           </button>
         </div>
@@ -1157,7 +1293,7 @@ export function WhiteboardStage({
           <button
             type="button"
             onClick={cycleSpeed}
-            aria-label="Change narration speed"
+            aria-label={`Change narration speed, currently ${playbackRate}x`}
             className="px-2.5 py-1 rounded-full hover:bg-[#F5F0DF] font-mono-tabular"
           >
             {playbackRate}x
@@ -1169,13 +1305,14 @@ export function WhiteboardStage({
               setAudioEnabled(nextAudio);
               if (!nextAudio) stopAllAudio();
             }}
+            aria-pressed={!audioEnabled}
             aria-label={audioEnabled ? 'Mute tutor voice' : 'Unmute tutor voice'}
             className="p-2 rounded-full hover:bg-[#F5F0DF] transition-colors"
           >
             {audioEnabled ? (
               <Volume2 className={`w-4 h-4 ${isSpeaking ? 'text-[#2563EB]' : 'text-[#1A1F36]'}`} />
             ) : (
-              <VolumeX className="w-4 h-4 text-[#94A3B8]" />
+              <VolumeX className="w-4 h-4 text-[#475569]" />
             )}
           </button>
         </div>
@@ -1350,47 +1487,17 @@ export function WhiteboardStage({
 
                     {/* Full Edge-to-Edge 1400px Handwritten Board SVG + Floating Click-to-Ask Pill */}
                     <div className="relative w-full">
-                      <svg
-                        ref={isCurrent ? svgRef : undefined}
-                        data-testid={isCurrent ? 'whiteboard-svg' : `whiteboard-svg-step-${idx}`}
-                        viewBox={`0 0 ${BOARD_WIDTH} ${contentHeight}`}
-                        className="w-full h-auto block select-none"
-                        preserveAspectRatio="xMidYMin meet"
-                      >
-                        <defs>
-                          <marker id="ah-arrow" markerWidth="11" markerHeight="11" refX="8" refY="4" orient="auto">
-                            <polygon points="0 0, 9 4, 0 8" fill="currentColor" />
-                          </marker>
-                        </defs>
-
-                        {shownPrimitives.map((prim, pIdx) => {
-                          const isNewest = isCurrent && pIdx === shownPrimitives.length - 1;
-                          return (
-                            <BoardPrimitiveRenderer
-                              key={`${prim.id}_${idx}`}
-                              prim={{ ...prim, isCurrentStep: isCurrent }}
-                              writeProgress={isNewest ? activeWriteProgress : 1}
-                              isSelected={selectedNote?.stepIdx === idx && selectedNote?.prim.id === prim.id}
-                              onSelect={(clickedPrim) => handleSelectBoardNote(idx, clickedPrim, contentHeight)}
-                            />
-                          );
-                        })}
-
-                        {/* Animated Live Writing Pencil Nib tracking the exact character/stroke being written! */}
-                        {penPos && (
-                          <g transform={`translate(${penPos.x}, ${penPos.y})`} className="pen-scribble">
-                            <path
-                              d="M 0 0 L 8 -22 L 24 -38 L 32 -30 L 16 -14 Z"
-                              fill="#FFFDF7"
-                              stroke="#161B2E"
-                              strokeWidth="2.4"
-                              strokeLinejoin="round"
-                            />
-                            <path d="M 0 0 L 4 -10 L 10 -4 Z" fill="#161B2E" />
-                            <line x1="18" y1="-32" x2="26" y2="-24" stroke="#FACC15" strokeWidth="4" />
-                          </g>
-                        )}
-                      </svg>
+                      <WhiteboardStepSvg
+                        stepIdx={idx}
+                        isCurrent={isCurrent}
+                        shownPrimitives={shownPrimitives}
+                        activeWriteProgress={isCurrent ? activeWriteProgress : 1}
+                        selectedPrimId={selectedNote?.stepIdx === idx ? selectedNote.prim.id : null}
+                        contentHeight={contentHeight}
+                        penPos={penPos}
+                        svgRef={isCurrent ? svgRef : undefined}
+                        onSelectNote={handleSelectBoardNote}
+                      />
 
                       {/* Floating "ASK | Explain this | Simpler | Example" Pill right below selected dashed box */}
                       {selectedNote && selectedNote.stepIdx === idx && (
@@ -1597,12 +1704,18 @@ export function WhiteboardStage({
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 w-[min(92vw,630px)]">
           {activeQuizPopup ? (
             <div
+              ref={quizDialogRef}
+              tabIndex={-1}
               role="dialog"
               aria-modal="false"
+              aria-labelledby="live-quiz-question-title"
               data-testid="live-quiz-popup"
               className="rounded-[26px] bg-white border border-[#E8E2D2] shadow-[0_20px_54px_-12px_rgba(22,27,46,0.22)] p-5 sm:p-6 space-y-3.5 text-[#1A1F36]"
             >
-              <h2 className="text-center text-base sm:text-lg font-bold leading-snug text-[#1A1F36] px-2">
+              <h2
+                id="live-quiz-question-title"
+                className="text-center text-base sm:text-lg font-bold leading-snug text-[#1A1F36] px-2"
+              >
                 {activeQuizPopup.question}
               </h2>
 
@@ -1716,7 +1829,7 @@ export function WhiteboardStage({
                     type="button"
                     data-testid="quiz-resume-button"
                     onClick={handleResumeFromQuizPopup}
-                    className="text-xs font-semibold text-[#94A3B8] hover:text-[#1A1F36] transition-colors"
+                    className="text-xs font-semibold text-[#475569] hover:text-[#1A1F36] transition-colors"
                   >
                     Skip
                   </button>
@@ -1741,10 +1854,11 @@ export function WhiteboardStage({
                 <input
                   ref={inputRef}
                   type="text"
+                  aria-label="Ask Owl Tutor a question"
                   value={interruptInput}
                   onChange={(e) => setInterruptInput(e.target.value)}
                   placeholder="Type a message"
-                  className="flex-1 bg-transparent px-2 text-sm text-[#1A1F36] placeholder:text-[#94A3B8] focus:outline-none"
+                  className="flex-1 bg-transparent px-2 text-sm text-[#1A1F36] placeholder:text-[#64748B] rounded-lg focus-visible:outline-2 focus-visible:outline-[#2563EB] focus-visible:outline-offset-2"
                 />
                 {interruptInput.trim() && (
                   <button
@@ -1803,10 +1917,11 @@ export function WhiteboardStage({
                 <input
                   ref={inputRef}
                   type="text"
+                  aria-label="Ask Owl Tutor a question"
                   value={interruptInput}
                   onChange={(e) => setInterruptInput(e.target.value)}
                   placeholder={isInterrupting ? 'Owl Tutor is writing your answer…' : 'Type a message'}
-                  className="flex-1 bg-transparent px-2 text-sm text-[#1A1F36] placeholder:text-[#94A3B8] focus:outline-none"
+                  className="flex-1 bg-transparent px-2 text-sm text-[#1A1F36] placeholder:text-[#64748B] rounded-lg focus-visible:outline-2 focus-visible:outline-[#2563EB] focus-visible:outline-offset-2"
                 />
                 {interruptInput.trim() && (
                   <button
@@ -1845,6 +1960,7 @@ export function WhiteboardStage({
             <button
               type="button"
               data-testid="toggle-live-play"
+              aria-pressed={!isLivePlaying}
               onClick={() => {
                 setIsLivePlaying((prev) => {
                   const next = !prev;

@@ -68,10 +68,11 @@ const StoryChapterRail = React.memo(function StoryChapterRail({
             type="button"
             onClick={() => onJump(ch.targetPercent)}
             aria-label={ch.label}
+            aria-current={active ? 'step' : undefined}
             data-cursor-label={ch.label}
-            className="group relative flex items-center justify-end"
+            className="group relative flex items-center justify-end rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-gold)]"
           >
-            <span className="pointer-events-none mr-2 px-2.5 py-1 rounded-full sheer-dock text-[11px] font-mono-tabular font-semibold text-[var(--text-ink)] whitespace-nowrap opacity-0 translate-x-2 group-hover:opacity-100 group-hover:translate-x-0 transition-all shadow-md">
+            <span className="pointer-events-none mr-2 px-2.5 py-1 rounded-full sheer-dock text-[11px] font-mono-tabular font-semibold text-[var(--text-ink)] whitespace-nowrap opacity-0 translate-x-2 group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 group-focus:opacity-100 group-focus:translate-x-0 transition-all shadow-md">
               {ch.label}
             </span>
             <span
@@ -281,41 +282,24 @@ export function AppleScrollyCanvas({
     };
   }, [frameSet, frameCount, isMobileViewport]);
 
-  // Locked 60–120fps rAF Loop — Zero React Re-renders During Scroll
+  // On-demand rAF Loop — pauses cleanly when scroll settles & respects prefers-reduced-motion
   useEffect(() => {
     let rafId = 0;
+    let isRunning = false;
     let lastReportedBeat = -1;
+    const reducedMotionQuery =
+      typeof window !== 'undefined' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
 
-    const updateScrollTarget = () => {
-      const track = trackRef.current;
-      if (!track) return;
-      const rect = track.getBoundingClientRect();
-      targetProgressRef.current = computeScrollProgress(rect.top, rect.height, window.innerHeight);
-    };
-
-    const tick = () => {
-      const nextSmooth = lerpScrollProgress(
-        smoothProgressRef.current,
-        targetProgressRef.current,
-        0.22
-      );
-
-      const progressed = Math.abs(nextSmooth - smoothProgressRef.current) > 0.00005;
-      smoothProgressRef.current = nextSmooth;
-
+    const renderFrameAtProgress = (progress: number) => {
       if (progressBarRef.current) {
-        progressBarRef.current.style.transform = `scaleX(${nextSmooth.toFixed(4)})`;
-      }
-
-      if (progressed && onProgress) {
-        onProgress(nextSmooth);
+        progressBarRef.current.style.transform = `scaleX(${progress.toFixed(4)})`;
       }
 
       if (chapters.length > 0 && railUpdateRef.current) {
         let closestIdx = 0;
         let smallestDist = Infinity;
         for (let i = 0; i < chapters.length; i++) {
-          const dist = Math.abs(nextSmooth - chapters[i].targetPercent);
+          const dist = Math.abs(progress - chapters[i].targetPercent);
           if (dist < smallestDist) {
             smallestDist = dist;
             closestIdx = i;
@@ -327,7 +311,7 @@ export function AppleScrollyCanvas({
         }
       }
 
-      const blend = computeSubframeBlend(nextSmooth, frameCount);
+      const blend = computeSubframeBlend(progress, frameCount);
       if (blend.quantizedKey !== lastQuantizedRef.current) {
         const src0 = getNearestLoadedFrame(blend.idx0);
         if (src0) {
@@ -339,17 +323,58 @@ export function AppleScrollyCanvas({
           }
         }
       }
+    };
+
+    const tick = () => {
+      const reducedMotion = Boolean(reducedMotionQuery?.matches);
+      const nextSmooth = reducedMotion
+        ? targetProgressRef.current
+        : lerpScrollProgress(smoothProgressRef.current, targetProgressRef.current, 0.22);
+
+      const progressed = Math.abs(nextSmooth - smoothProgressRef.current) > 0.00005;
+      smoothProgressRef.current = nextSmooth;
+
+      if (progressed && onProgress) {
+        onProgress(nextSmooth);
+      }
+
+      renderFrameAtProgress(nextSmooth);
+
+      const remainingDelta = Math.abs(targetProgressRef.current - smoothProgressRef.current);
+      if (reducedMotion || remainingDelta < 0.0001) {
+        smoothProgressRef.current = targetProgressRef.current;
+        renderFrameAtProgress(smoothProgressRef.current);
+        rafId = 0;
+        isRunning = false;
+        return;
+      }
 
       rafId = window.requestAnimationFrame(tick);
+    };
+
+    const scheduleTick = () => {
+      if (!isRunning) {
+        isRunning = true;
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const updateScrollTarget = () => {
+      const track = trackRef.current;
+      if (!track) return;
+      const rect = track.getBoundingClientRect();
+      targetProgressRef.current = computeScrollProgress(rect.top, rect.height, window.innerHeight);
+      scheduleTick();
     };
 
     updateScrollTarget();
     window.addEventListener('scroll', updateScrollTarget, { passive: true });
     window.addEventListener('resize', updateScrollTarget, { passive: true });
-    rafId = window.requestAnimationFrame(tick);
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      if (isRunning) {
+        window.cancelAnimationFrame(rafId);
+      }
       window.removeEventListener('scroll', updateScrollTarget);
       window.removeEventListener('resize', updateScrollTarget);
     };
@@ -361,9 +386,11 @@ export function AppleScrollyCanvas({
     const rect = track.getBoundingClientRect();
     const absoluteTop = window.scrollY + rect.top;
     const scrollable = Math.max(0, rect.height - window.innerHeight);
+    const prefersReduced =
+      typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     window.scrollTo({
       top: Math.round(absoluteTop + scrollable * targetPercent),
-      behavior: 'smooth',
+      behavior: prefersReduced ? 'auto' : 'smooth',
     });
   };
 
