@@ -1,0 +1,26 @@
+{
+  "name": "Owlet Studio — Interactive AI Whiteboard Tutor",
+  "short_name": "Owlet Studio",
+  "description": "Interactive AI whiteboard tutor with live stopwatch and MCQ checkpoints, separate student scratchpad, guided project roadmaps, college syllabus planner, and VS Code MCP bridge.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#221d3b",
+  "theme_color": "#221d3b",
+  "categories": ["education", "productivity", "developer tools"],
+  "icons": [
+    {
+      "src": "/owlet-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "64x64",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

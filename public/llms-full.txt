@@ -1,0 +1,112 @@
+# Owlet Studio — Full Technical & AI-Agent Reference
+
+> Owlet Studio is an open-source (MIT) interactive AI whiteboard tutor, guided project roadmap builder, college syllabus planner, and Model Context Protocol (MCP) server for developer IDEs.
+
+- **Live Demo:** https://owlet-studio.ai.studio/
+- **GitHub Repository:** https://github.com/prataykarali/owlet-studio
+- **Summary Index:** https://owlet-studio.ai.studio/llms.txt
+- **License:** MIT
+
+---
+
+## 1. Product Overview & Views
+
+Owlet Studio runs as a single full-stack TypeScript application (React 19 + Vite 8 + Tailwind CSS v4 frontend served by an Express + `tsx` backend):
+
+1. **Home Studio Composer (`/`):**
+   - Choose between three pedagogical modes: **Topic** (first-principles visual lecture), **Exam Prep** (rapid cramming with trap alerts and timed MCQs), and **Homework** (Socratic step-by-step guidance without spoiling final derivations).
+   - Supports 7 languages (English, Español, Français, Deutsch, हिन्दी, 日本語, 简体中文), selectable lecture depths (`auto`, `quick`, `standard`, `deep`), file/image uploads (PDF/OCR via `unpdf` + vision), and built-in zero-signup sample lessons.
+2. **Interactive AI Whiteboard (`/?demo=whiteboard`):**
+   - Full-canvas 1400×840 visual whiteboard rendering structured primitives (`highlight`, `text`, `callout`, `arrow`, `object`, `grid`, `image`, etc.) with synchronized neural voice narration (`msedge-tts` or Gemini TTS) and a live stopwatch.
+   - Automatic pauses for interactive A/B/C/D MCQ checkpoints with trap explanations.
+   - **Separate Student Scratchpad:** Independent annotation layer per board persisted in `localStorage` and optionally synced to Firebase Firestore.
+3. **Guided Project & Course Roadmaps (`/?view=roadmaps`):**
+   - NextWork-style single-project and multi-course roadmaps with daily/weekly pacing budgets, starter code scaffold ZIP export (`jszip`), milestone reflections, and one-click "Teach on Whiteboard" integration.
+4. **College Syllabus & Calendar Hub (`/?view=college`):**
+   - Ingests syllabi via PDF/text upload (`/api/college/parse-syllabus`), public course URLs (`/api/college/scrape-url`), `.ics` calendar feeds (`/api/college/ics`), and Moodle REST tokens (`/api/college/moodle`).
+   - Extracts deadlines, course topics, and exam traps; launches one-click Exam Cram whiteboard sessions.
+5. **VS Code & IDE MCP Bridge (`/?view=vscode`):**
+   - Generates a per-workspace Bearer token and copy-paste MCP configuration for VS Code, Cursor, and Claude Desktop, backed by the live JSON-RPC 2.0 endpoint at `POST /api/mcp`.
+
+---
+
+## 2. Architecture & Tech Stack
+
+- **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide React icons, JSZip.
+- **Backend:** Express 4, `tsx`, Node.js (or Bun), `@google/genai`, `cheerio`, `unpdf`, `msedge-tts`, `dotenv`.
+- **AI Providers:**
+  - Primary: Google Gemini (`GEMINI_API_KEY`) via `@google/genai`.
+  - Optional BYOK overrides: NVIDIA NIM (`NVIDIA_API_KEY` or `x-user-nvidia-key` header) and Tavily (`TAVILY_API_KEY` or `x-user-tavily-key` header).
+  - Keyless built-in web discovery: Jina Reader Markdown, Adaptive DOM scraper, Wikipedia/Wikimedia, and DuckDuckGo.
+- **Security (Elephant-Goldfish Guard — `server/egmSecurityGuard.ts` & `server/urlSecurity.ts`):**
+  - Blocks SSRF private/metadata IP addresses, `javascript:` URLs, executable downloads, prompt-injection payloads, XSS tags, secret exfiltration patterns, and path-traversal attempts in generated scaffolds.
+  - Isolates untrusted external text inside `<untrusted_data>` envelopes before passing to LLM prompts.
+- **Optional Cloud Sync:** Firebase Auth (Google Sign-In) + Firestore for boards, scratchpads, college courses, and roadmaps. Works 100% locally in `localStorage` without Firebase sign-in.
+
+---
+
+## 3. Verified MCP Server Reference
+
+- **Protocol:** JSON-RPC 2.0 (`protocolVersion: "2025-03-26"`, `serverInfo: { name: "ahaboard-studio-mcp", version: "2.0.0" }`)
+- **Endpoints:**
+  - `POST /api/mcp` — JSON-RPC 2.0 handler (`initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`)
+  - `POST /api/mcp/sync` — Syncs client workspace state (`studentName`, `roadmap`, `courses`)
+  - `GET /api/mcp/workspace` — Reads current workspace snapshot and queued whiteboard prompts
+- **Authentication:**
+  - `Authorization: Bearer <workspace-token>` (alphanumeric/underscore/hyphen token, 16–128 chars, generated in the app's VS Code / Auth tab), OR
+  - `Authorization: Bearer <firebase-id-token>` / `x-firebase-id-token: <firebase-id-token>` (RS256 verified against Google public certs).
+
+### MCP Tools
+
+1. `get_today_milestone`
+   - Category: `roadmap`
+   - Arguments: `{}`
+   - Returns: Active roadmap title, daily pacing usage, and the next uncompleted milestone.
+2. `complete_roadmap_milestone`
+   - Category: `roadmap`
+   - Arguments: `{ "milestoneId": "string (required)", "reflectionNote": "string (optional)", "troubleshootingNote": "string (optional)" }`
+   - Returns: Confirmation after EGM Goldfish audit and pacing update.
+3. `explain_concept_on_board`
+   - Category: `whiteboard`
+   - Arguments: `{ "topic": "string (required)", "contextSnippet": "string (optional)" }`
+   - Returns: Confirmation that the visual explanation prompt is queued on the student's whiteboard.
+4. `get_college_deadlines`
+   - Category: `college`
+   - Arguments: `{}`
+   - Returns: JSON array of synced courses with `code`, `title`, `deadlines`, and `traps`.
+5. `scrape_college_syllabus`
+   - Category: `college`
+   - Arguments: `{ "url": "string (required)" }`
+   - Returns: Crawled Markdown/structured headings via Jina Reader + Adaptive DOM (SSRF-checked).
+6. `discover_study_resources`
+   - Category: `roadmap`
+   - Arguments: `{ "query": "string (required)" }`
+   - Returns: Live tutorials, official docs, and study guides from DuckDuckGo/Wikipedia/Wikimedia (or optional Tavily via `x-user-tavily-key`).
+
+### MCP Resources
+
+- `ahaboard://roadmap/active` (`application/json`) — Active multi-project roadmap snapshot.
+- `ahaboard://college/deadlines` (`application/json`) — Synced college course deadlines and exam traps.
+
+---
+
+## 4. Environment Variables (`.env.example`)
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | Recommended for live AI | Primary Google Gemini API key for whiteboard lectures, roadmaps, OCR, and URL reading. Sample demos work without it. |
+| `APP_URL` | Optional | Public URL where the app is hosted (e.g. `http://localhost:3000`). |
+| `PORT` | Optional | Server port (defaults to `3000`). |
+| `NVIDIA_API_KEY` | Optional (BYOK) | Optional NVIDIA NIM API key fallback/override. |
+| `TAVILY_API_KEY` | Optional (BYOK) | Optional Tavily Search API key (built-in DuckDuckGo/Wikipedia/Jina discovery works free without it). |
+
+---
+
+## 5. NPM Scripts (`package.json`)
+
+- `npm run dev` — Starts Express + Vite middleware dev server (`tsx server.ts`) on port 3000.
+- `npm run build` — Builds production frontend bundle (`vite build`) into `dist/`.
+- `npm run start` — Starts production server (`NODE_ENV=production tsx server.ts`).
+- `npm run lint` — Runs TypeScript type-checking (`tsc --noEmit`).
+- `npm run preview` — Previews Vite production build.
+- `npm run clean` — Removes `dist/` and `server.js`.

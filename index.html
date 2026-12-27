@@ -3,18 +3,136 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Ahaboard Studio — AI Whiteboard Tutor &amp; Project Roadmaps</title>
+    <title>Owlet Studio — Interactive AI Whiteboard Tutor, Project Roadmaps &amp; VS Code MCP</title>
     <meta
       name="description"
-      content="Interactive AI whiteboard tutor with live stopwatch & MCQ pauses, separate student scratchpad, NextWork-style project & course roadmaps, and Elephant-Goldfish input guard."
+      content="Owlet Studio is an open-source interactive AI whiteboard tutor with live stopwatch &amp; MCQ checkpoints, separate student scratchpad, guided project roadmaps, college syllabus planner, and VS Code MCP bridge."
     />
-    <meta property="og:title" content="Ahaboard Studio — AI Whiteboard Tutor & Project Roadmaps" />
+    <meta
+      name="keywords"
+      content="AI whiteboard tutor, interactive whiteboard learning, guided project roadmaps, college syllabus planner, VS Code MCP tutor, Model Context Protocol education, student scratchpad, Socratic homework coach, exam prep whiteboard"
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="theme-color" content="#221d3b" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#fff9f0" media="(prefers-color-scheme: light)" />
+
+    <link rel="canonical" href="https://owlet-studio.ai.studio/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/owlet-icon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM-friendly documentation" />
+
+    <!-- Open Graph -->
+    <meta property="og:site_name" content="Owlet Studio" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://owlet-studio.ai.studio/" />
+    <meta property="og:title" content="Owlet Studio — Interactive AI Whiteboard Tutor, Project Roadmaps &amp; VS Code MCP" />
     <meta
       property="og:description"
-      content="Learn visually on a full-canvas AI whiteboard with live quizzes, and build NextWork-style single projects or multi-course roadmaps in parallel."
+      content="Learn visually on a 1400×840 AI whiteboard with live voice &amp; MCQ checkpoints, sketch on a separate student scratchpad, build guided project roadmaps, and connect VS Code via MCP."
     />
-    <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://owlet-studio.ai.studio/og-preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Owlet Studio interactive AI whiteboard tutor and home studio preview" />
+
+    <!-- Twitter / X Card -->
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Owlet Studio — Interactive AI Whiteboard Tutor &amp; VS Code MCP" />
+    <meta
+      name="twitter:description"
+      content="Open-source AI whiteboard tutor with live MCQ checkpoints, separate student scratchpad, guided project roadmaps, college syllabus tools, and 6-tool MCP server."
+    />
+    <meta name="twitter:image" content="https://owlet-studio.ai.studio/og-preview.png" />
+
+    <!-- Structured Data (Schema.org @graph: WebSite, WebApplication, FAQPage) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://owlet-studio.ai.studio/#website",
+            "url": "https://owlet-studio.ai.studio/",
+            "name": "Owlet Studio",
+            "description": "Interactive AI whiteboard tutor, guided project roadmaps, college syllabus planner, and VS Code MCP bridge.",
+            "inLanguage": ["en", "es", "fr", "de", "hi", "ja", "zh-CN"]
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://owlet-studio.ai.studio/#app",
+            "name": "Owlet Studio",
+            "url": "https://owlet-studio.ai.studio/",
+            "applicationCategory": "EducationalApplication",
+            "operatingSystem": "Web, macOS, Windows, Linux",
+            "browserRequirements": "Requires a modern browser with JavaScript enabled",
+            "isAccessibleForFree": true,
+            "license": "https://opensource.org/licenses/MIT",
+            "image": "https://owlet-studio.ai.studio/og-preview.png",
+            "screenshot": [
+              "https://owlet-studio.ai.studio/screenshots/home-studio.png",
+              "https://owlet-studio.ai.studio/screenshots/whiteboard-tutor.png",
+              "https://owlet-studio.ai.studio/screenshots/roadmaps-studio.png",
+              "https://owlet-studio.ai.studio/screenshots/college-mcp.png"
+            ],
+            "featureList": [
+              "1400x840 interactive AI whiteboard with step-by-step live drawing and neural voice narration",
+              "Live stopwatch and interactive A/B/C/D MCQ checkpoints across Topic, Exam Prep, and Socratic Homework modes",
+              "Separate student scratchpad layer persisted per lesson locally or via optional Firebase Firestore",
+              "Guided single-project and multi-course roadmaps with daily pacing quotas and ZIP starter scaffolds",
+              "College syllabus parser for PDFs, public course URLs, ICS calendar feeds, and Moodle REST LMS",
+              "Built-in JSON-RPC 2.0 Model Context Protocol (MCP) server with 6 verified tools for VS Code, Cursor, and Claude Desktop",
+              "Elephant-Goldfish server-side input guard protecting against SSRF, prompt injection, XSS, and secret exfiltration"
+            ],
+            "codeRepository": "https://github.com/prataykarali/owlet-studio",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://owlet-studio.ai.studio/#faq",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What is Owlet Studio?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Owlet Studio is an open-source (MIT) interactive AI whiteboard tutor that draws visual explanations live on a 1400x840 canvas with neural voice narration, pauses for MCQ checkpoints, provides a separate student scratchpad, builds guided project roadmaps, parses college syllabi, and connects to VS Code via a built-in Model Context Protocol (MCP) server."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I try Owlet Studio without an API key or account?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Owlet Studio includes built-in sample whiteboard lessons, sample project roadmaps, and sample college syllabi that run immediately in the browser without signing in or configuring API keys. Live AI generation supports Google Gemini or optional BYOK NVIDIA NIM keys, and workspace state saves locally in localStorage."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How does Owlet Studio integrate with VS Code, Cursor, and Claude Desktop?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Owlet Studio exposes a JSON-RPC 2.0 MCP server at POST /api/mcp with 6 verified tools: get_today_milestone, complete_roadmap_milestone, explain_concept_on_board, get_college_deadlines, scrape_college_syllabus, and discover_study_resources, authenticated via a per-workspace Bearer token or Firebase ID token."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How does the College Syllabus Hub import courses and deadlines?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Students can upload PDF or text syllabi, scrape public course pages using built-in Jina Reader and Adaptive DOM crawling, import .ics calendar feeds, or connect Moodle REST tokens. All untrusted URLs and documents pass through the server-side Elephant-Goldfish security guard before generating cram targets."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -24,6 +142,27 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:760px;margin:48px auto;padding:24px;font-family:system-ui,sans-serif;line-height:1.6;">
+        <h1>Owlet Studio — Interactive AI Whiteboard Tutor, Project Roadmaps &amp; VS Code MCP</h1>
+        <p>
+          Owlet Studio is an open-source (MIT) interactive AI whiteboard tutor that draws live visual diagrams,
+          equations, and study notes on a 1400&times;840 canvas with synchronized voice narration and interactive
+          MCQ checkpoints.
+        </p>
+        <ul>
+          <li><strong>AI Whiteboard Tutor &amp; Separate Student Scratchpad:</strong> Topic, Exam Prep, and Socratic Homework modes with a dedicated student annotation canvas.</li>
+          <li><strong>Guided Project &amp; Course Roadmaps:</strong> Daily/weekly pacing quotas, starter code scaffolds, and one-click whiteboard explanations.</li>
+          <li><strong>College Syllabus &amp; Calendar Hub:</strong> Import PDFs, public course URLs, <code>.ics</code> calendars, and Moodle courses with exam-trap detection.</li>
+          <li><strong>VS Code &amp; IDE MCP Bridge:</strong> Built-in JSON-RPC 2.0 MCP server at <code>/api/mcp</code> exposing 6 verified tools for coding agents.</li>
+        </ul>
+        <p>
+          Please enable JavaScript to launch the interactive studio, or read the LLM-friendly documentation at
+          <a href="/llms.txt">/llms.txt</a> and source code at
+          <a href="https://github.com/prataykarali/owlet-studio">github.com/prataykarali/owlet-studio</a>.
+        </p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
