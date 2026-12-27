@@ -1,0 +1,42 @@
+# Owlet Studio
+
+> Interactive open-source AI whiteboard tutor with live stopwatch & MCQ checkpoints, separate student scratchpad, guided project & course roadmaps, college syllabus/Moodle/ICS planner, and a JSON-RPC 2.0 Model Context Protocol (MCP) server for VS Code, Cursor, and Claude Desktop.
+
+- **Live App:** https://owlet-studio.ai.studio/
+- **Repository:** https://github.com/prataykarali/owlet-studio
+- **License:** MIT
+- **Full Technical Reference:** https://owlet-studio.ai.studio/llms-full.txt
+
+## Core Capabilities
+
+- **Interactive AI Whiteboard Tutor:** Draws 1400×840 step-by-step visual diagrams, equations, math plots, and curated web visuals with synchronized neural voice narration (`msedge-tts` / Gemini TTS), live stopwatch, and timed A/B/C/D MCQ checkpoints across Topic, Exam Prep, and Socratic Homework modes.
+- **Separate Student Scratchpad:** Dedicated drawing/annotation canvas per lesson that syncs locally in `localStorage` and optionally to Firebase Firestore without overwriting the tutor's board.
+- **Guided Project & Course Roadmaps:** NextWork-style single-project and multi-course roadmaps with daily/weekly pacing quotas, starter code scaffolding, reflection notes, and curated study resources.
+- **College Syllabus & Calendar Hub:** Parses uploaded PDFs/syllabi, scrapes public course URLs via free Jina Reader + Adaptive DOM crawling, imports `.ics` calendar feeds, and syncs Moodle REST courses with exam-trap detection and one-click cram boards.
+- **VS Code & AI-Agent MCP Bridge:** Built-in JSON-RPC 2.0 MCP server at `POST /api/mcp` exposing 6 verified tools and 2 resources secured by Bearer workspace tokens or Firebase ID tokens.
+- **Elephant-Goldfish Input Guard:** Server-side SSRF, prompt-injection, XSS, path-traversal, and secret-exfiltration protection on user prompts, scraped URLs, uploads, and generated scaffolds.
+
+## Documentation
+
+- [MCP Server & IDE Integration Guide](https://github.com/prataykarali/owlet-studio/blob/main/docs/MCP-GUIDE.md): Endpoints, authentication, all 6 MCP tools, and copy-paste configs for VS Code, Cursor, and Claude Desktop.
+- [Self-Hosting & Local Development Guide](https://github.com/prataykarali/owlet-studio/blob/main/docs/SELF-HOSTING.md): Node.js/Bun setup, `.env` variables, BYOK Gemini/NVIDIA/Tavily overrides, and optional Firebase cloud sync.
+- [Architecture Overview](https://github.com/prataykarali/owlet-studio/blob/main/docs/ARCHITECTURE.md): React 19 + Vite 8 + Express + `tsx` full-stack layout, AI routing, and security boundaries.
+
+## Verified MCP Tools (`POST /api/mcp`)
+
+- `get_today_milestone`: Returns the active roadmap milestone, daily/weekly pacing quota, coding tasks, and study links.
+- `complete_roadmap_milestone`: Marks a milestone completed with optional reflection and troubleshooting notes.
+- `explain_concept_on_board`: Queues a visual whiteboard explanation prompt from an IDE onto the student's workspace.
+- `get_college_deadlines`: Lists upcoming exams, labs, assignments, and exam traps across synced college courses.
+- `scrape_college_syllabus`: Crawls a public course or syllabus URL to Markdown using Jina Reader + Adaptive DOM.
+- `discover_study_resources`: Searches DuckDuckGo, Wikipedia, Wikimedia, or optional Tavily for tutorials and study guides.
+
+## Quick Start
+
+```bash
+git clone https://github.com/prataykarali/owlet-studio.git
+cd owlet-studio
+npm install --legacy-peer-deps
+cp .env.example .env
+npm run dev
+```

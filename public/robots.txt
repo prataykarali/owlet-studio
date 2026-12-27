@@ -1,0 +1,30 @@
+# Owlet Studio — Search Engine & AI-Agent Crawl Policy
+# Live app: https://owlet-studio.ai.studio/
+# LLM-friendly documentation: https://owlet-studio.ai.studio/llms.txt
+
+User-agent: *
+Allow: /
+Disallow: /api/
+
+User-agent: Googlebot
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: anthropic-ai
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+Sitemap: https://owlet-studio.ai.studio/sitemap.xml
